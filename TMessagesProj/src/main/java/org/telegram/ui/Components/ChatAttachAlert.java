@@ -6012,7 +6012,6 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
         if (!(baseFragment instanceof ChatActivity && avatarPicker != 2)) {
             commentTextView.setVisibility(allowEnterCaption ? View.VISIBLE : View.INVISIBLE);
         }
-        musicEnabled = false;
         pollsEnabled = false;
         todoEnabled = false;
         photoLayout.onInit(videosEnabled, photosEnabled, documentsEnabled);
@@ -6656,9 +6655,10 @@ public class ChatAttachAlert extends BottomSheet implements NotificationCenter.N
                     }
                 }
             } else {
-                // Jamgram sends photos, videos and files only: no bots, location, polls, contacts or music.
+                // Jamgram sends photos, videos, files and music only: no bots, location, polls or contacts.
                 galleryButton = buttonsCount++;
                 documentButton = buttonsCount++;
+                musicButton = buttonsCount++;
             }
             super.notifyDataSetChanged();
         }

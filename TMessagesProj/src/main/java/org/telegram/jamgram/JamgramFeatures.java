@@ -15,9 +15,9 @@ public final class JamgramFeatures {
     public static final boolean CHANNELS = false;
     public static final boolean STORIES = false;
     public static final boolean FORWARD_AND_REPLY = true;
-    public static final boolean ATTACHMENTS = true; // photos only: the attach sheet offers Gallery and Camera
+    public static final boolean ATTACHMENTS = true; // the attach sheet offers Gallery, Camera, File and Music
     public static final boolean PROFILE_PHOTOS = true;
-    public static final boolean VOICE_MESSAGES = false;
+    public static final boolean VOICE_MESSAGES = true;
     public static final boolean STICKERS_AND_GIFS = false;
     public static final boolean PREMIUM_AND_PAYMENTS = false;
     public static final boolean MULTI_ACCOUNT = false;

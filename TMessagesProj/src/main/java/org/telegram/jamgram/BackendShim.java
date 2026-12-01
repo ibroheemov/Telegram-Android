@@ -239,6 +239,15 @@ public class BackendShim {
             return TLRPC.TL_messages_savedReactionsTagsNotModified::new;
         } else if (req instanceof TLRPC.TL_upload_getFile) {
             return () -> getFile((TLRPC.TL_upload_getFile) req);
+        } else if (req instanceof TL_account.getWebPagePreview) {
+            return () -> getWebPagePreview((TL_account.getWebPagePreview) req);
+        } else if (req instanceof TLRPC.TL_messages_readMessageContents) {
+            return () -> {
+                // Listened state of voice messages is not synced yet; nothing changes on the server.
+                TLRPC.TL_messages_affectedMessages out = new TLRPC.TL_messages_affectedMessages();
+                out.pts = TlConverter.state(JamgramApi.get("/v1/updates/state", true)).pts;
+                return out;
+            };
         } else if (req instanceof TLRPC.TL_messages_getMessages) {
             return () -> getMessages((TLRPC.TL_messages_getMessages) req);
         } else if (req instanceof TLRPC.TL_messages_forwardMessages) {
@@ -941,6 +950,8 @@ public class BackendShim {
             return known;
         }
         boolean video = false;
+        boolean round = false;
+        TLRPC.DocumentAttribute audio = null;
         String name = null;
         double duration = 0;
         int w = 0;
@@ -948,9 +959,13 @@ public class BackendShim {
         for (TLRPC.DocumentAttribute attr : media.attributes) {
             if (attr instanceof TLRPC.TL_documentAttributeVideo && !media.force_file) {
                 video = true;
+                round = attr.round_message;
                 duration = attr.duration;
                 w = attr.w;
                 h = attr.h;
+            } else if (attr instanceof TLRPC.TL_documentAttributeAudio && !media.force_file) {
+                audio = attr;
+                duration = attr.duration;
             } else if (attr instanceof TLRPC.TL_documentAttributeFilename) {
                 name = attr.file_name;
             }
@@ -958,7 +973,30 @@ public class BackendShim {
         if (video && (media.mime_type == null || !media.mime_type.startsWith("video/"))) {
             video = false;
         }
-        StringBuilder path = new StringBuilder("/v1/media/files?kind=").append(video ? "video" : "document");
+        if (video) {
+            audio = null;
+        }
+        String kind = video ? "video" : audio != null ? "audio" : "document";
+        StringBuilder path = new StringBuilder("/v1/media/files?kind=").append(kind);
+        if (audio != null) {
+            path.append("&duration=").append((int) Math.round(duration));
+            if (audio.voice) {
+                path.append("&voice=1");
+                if (audio.waveform != null && audio.waveform.length > 0) {
+                    path.append("&waveform=").append(java.net.URLEncoder.encode(android.util.Base64.encodeToString(audio.waveform, android.util.Base64.NO_WRAP)));
+                }
+            } else {
+                if (audio.title != null) {
+                    path.append("&title=").append(java.net.URLEncoder.encode(audio.title));
+                }
+                if (audio.performer != null) {
+                    path.append("&performer=").append(java.net.URLEncoder.encode(audio.performer));
+                }
+            }
+        }
+        if (round) {
+            path.append("&round=1");
+        }
         path.append("&mime=").append(java.net.URLEncoder.encode(media.mime_type == null ? "application/octet-stream" : media.mime_type));
         if (name != null) {
             path.append("&name=").append(java.net.URLEncoder.encode(name));
@@ -1040,11 +1078,68 @@ public class BackendShim {
     }
 
     private static TLObject sendMedia(TLRPC.TL_messages_sendMedia req) throws JamgramApi.ApiException {
+        if (req.media instanceof TLRPC.TL_inputMediaWebPage) {
+            return sendWithPreview(req);
+        }
         long mediaId = mediaFor(req.media).get("id").getAsLong();
         JsonObject res = postMedia(req.peer, mediaId, req.message, req.random_id, req.reply_to);
         TLRPC.TL_updates out = new TLRPC.TL_updates();
         out.date = (int) (System.currentTimeMillis() / 1000);
         addSent(out, res, req.random_id);
+        return out;
+    }
+
+    /** A text message with a link preview: the server attaches the preview it has (or fetches) for the URL. */
+    private static TLObject sendWithPreview(TLRPC.TL_messages_sendMedia req) throws JamgramApi.ApiException {
+        JsonObject body = new JsonObject();
+        body.add("peer", peerJson(req.peer));
+        body.addProperty("text", req.message == null ? "" : req.message);
+        body.addProperty("random_id", req.random_id);
+        body.addProperty("webpage_url", ((TLRPC.TL_inputMediaWebPage) req.media).url);
+        addReplyTo(body, req.reply_to);
+        TLRPC.TL_updates out = new TLRPC.TL_updates();
+        out.date = (int) (System.currentTimeMillis() / 1000);
+        addSent(out, JamgramApi.post("/v1/messages", body, true), req.random_id);
+        return out;
+    }
+
+    private static final java.util.regex.Pattern URL_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)\\b((?:https?://)?(?:[a-z0-9-]+\\.)+[a-z]{2,}(?::\\d+)?(?:/[^\\s]*)?)");
+
+    /** The first link in a draft, as the client marks it with entities or as plain text. */
+    private static String firstLink(String text, ArrayList<TLRPC.MessageEntity> entities) {
+        if (text == null) {
+            return null;
+        }
+        if (entities != null) {
+            for (TLRPC.MessageEntity e : entities) {
+                if (e instanceof TLRPC.TL_messageEntityTextUrl && e.url != null) {
+                    return e.url;
+                }
+                if (e instanceof TLRPC.TL_messageEntityUrl && e.offset >= 0 && e.offset + e.length <= text.length()) {
+                    return text.substring(e.offset, e.offset + e.length);
+                }
+            }
+        }
+        java.util.regex.Matcher m = URL_PATTERN.matcher(text);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static TLObject getWebPagePreview(TL_account.getWebPagePreview req) throws JamgramApi.ApiException {
+        TL_account.webPagePreview out = new TL_account.webPagePreview();
+        out.media = new TLRPC.TL_messageMediaEmpty();
+        String link = firstLink(req.message, req.entities);
+        if (link == null) {
+            return out;
+        }
+        try {
+            JsonObject res = JamgramApi.get("/v1/link-preview?url=" + android.net.Uri.encode(link), true);
+            out.media = TlConverter.webPageMedia(res.getAsJsonObject("webpage"), (int) (System.currentTimeMillis() / 1000));
+        } catch (JamgramApi.ApiException e) {
+            if (e.status != 404) {
+                throw e;
+            }
+        }
         return out;
     }
 

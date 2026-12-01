@@ -328,7 +328,7 @@ public final class TlConverter {
     /** Photos, videos and files as the client models them; the shim serves their bytes from /v1/media/{id}. */
     public static TLRPC.MessageMedia mediaFromJson(JsonObject media, int date) {
         String type = str(media, "type");
-        if (!"video".equals(type) && !"document".equals(type)) {
+        if (!"video".equals(type) && !"document".equals(type) && !"audio".equals(type)) {
             return photoMedia(media, date);
         }
         long id = lng(media, "id");
@@ -349,12 +349,32 @@ public final class TlConverter {
         int w = num(media, "width");
         int h = num(media, "height");
         boolean video = "video".equals(type);
+        boolean round = video && bool(media, "round");
+        boolean voice = "audio".equals(type) && bool(media, "voice");
         if (video) {
             TLRPC.TL_documentAttributeVideo attr = new TLRPC.TL_documentAttributeVideo();
             attr.duration = num(media, "duration");
             attr.w = w;
             attr.h = h;
             attr.supports_streaming = true;
+            attr.round_message = round;
+            doc.attributes.add(attr);
+        } else if ("audio".equals(type)) {
+            TLRPC.TL_documentAttributeAudio attr = new TLRPC.TL_documentAttributeAudio();
+            attr.duration = num(media, "duration");
+            attr.voice = voice;
+            if (voice && has(media, "waveform")) {
+                attr.waveform = android.util.Base64.decode(str(media, "waveform"), android.util.Base64.DEFAULT);
+                attr.flags |= 4;
+            }
+            if (has(media, "title")) {
+                attr.title = str(media, "title");
+                attr.flags |= 1;
+            }
+            if (has(media, "performer")) {
+                attr.performer = str(media, "performer");
+                attr.flags |= 2;
+            }
             doc.attributes.add(attr);
         }
         if (lng(media, "thumb_id") != 0) {
@@ -371,9 +391,44 @@ public final class TlConverter {
         }
         TLRPC.TL_messageMediaDocument out = new TLRPC.TL_messageMediaDocument();
         out.flags = 1;
-        out.video = video;
+        out.video = video && !round;
+        out.round = round;
+        out.voice = voice;
         out.document = doc;
         return out;
+    }
+
+    private static boolean bool(JsonObject o, String key) {
+        return has(o, key) && o.get(key).getAsBoolean();
+    }
+
+    /** A link preview as the client shows it under a message or above the input field. */
+    public static TLRPC.TL_messageMediaWebPage webPageMedia(JsonObject w, int date) {
+        TLRPC.TL_webPage page = new TLRPC.TL_webPage();
+        page.url = str(w, "url");
+        page.display_url = page.url.replaceFirst("^https?://", "");
+        page.id = page.url.hashCode() & 0xffffffffL | 1L << 40; // stable per URL, never 0
+        page.type = "article";
+        page.flags |= 1;
+        if (has(w, "site_name")) {
+            page.site_name = str(w, "site_name");
+            page.flags |= 2;
+        }
+        if (has(w, "title")) {
+            page.title = str(w, "title");
+            page.flags |= 4;
+        }
+        if (has(w, "description")) {
+            page.description = str(w, "description");
+            page.flags |= 8;
+        }
+        if (lng(w, "photo_id") != 0) {
+            page.photo = photoMedia(lng(w, "photo_id"), num(w, "photo_w"), num(w, "photo_h"), 0, date).photo;
+            page.flags |= 16;
+        }
+        TLRPC.TL_messageMediaWebPage media = new TLRPC.TL_messageMediaWebPage();
+        media.webpage = page;
+        return media;
     }
 
     /** The reaction chips of a message as one viewer sees them, or null when there are none. */
@@ -465,6 +520,9 @@ public final class TlConverter {
             text.message = str(j, "text");
             if (has(j, "media")) {
                 text.media = mediaFromJson(j.getAsJsonObject("media"), num(j, "date"));
+                text.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
+            } else if (has(j, "webpage")) {
+                text.media = webPageMedia(j.getAsJsonObject("webpage"), num(j, "date"));
                 text.flags |= TLRPC.MESSAGE_FLAG_HAS_MEDIA;
             }
             TLRPC.TL_messageReactions reactions = messageReactions(j);
