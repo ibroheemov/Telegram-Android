@@ -11610,6 +11610,9 @@ public class MessageObject {
         if (message == null || message.peer_id == null || message.action != null && !(message.action instanceof TLRPC.TL_messageActionEmpty) || isForwardedMessage(message) || message.via_bot_id != 0 || message.id < 0) {
             return false;
         }
+        if (org.telegram.jamgram.MockChats.isMockMessage(message.id)) {
+            return true; // mock chats are built on this device: every message in them can be edited, theirs too
+        }
         final TLRPC.MessageMedia media = getMedia(message);
         if (media != null && message.rich_message == null && (isRoundVideoDocument(media.document) || isStickerDocument(media.document) || isAnimatedStickerDocument(media.document, true) || isLocationMessage(message))) {
             return false;

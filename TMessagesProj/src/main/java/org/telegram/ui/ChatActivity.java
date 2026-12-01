@@ -1239,6 +1239,7 @@ public class ChatActivity extends BaseFragment implements
     public final static int OPTION_SUGGESTION_ADD_OFFER = 114;
 
     public final static int OPTION_VIEW_STATISTICS = 115;
+    public final static int OPTION_JAMGRAM_MOCK_DETAILS = 9001;
 
     private final static int[] allowedNotificationsDuringChatListAnimations = new int[]{
             NotificationCenter.messagesRead,
@@ -4406,7 +4407,7 @@ public class ChatActivity extends BaseFragment implements
                 headerItem.lazilyAddSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
             }
             if (currentUser != null && org.telegram.jamgram.MockChats.isMockUser(currentUser.id)) {
-                headerItem.lazilyAddSubItem(jamgram_edit_mock_chat, R.drawable.msg_edit, "Edit mock chat");
+                headerItem.lazilyAddSubItem(jamgram_edit_mock_chat, R.drawable.msg_edit, LocaleController.getString(R.string.JamgramMockEdit));
             }
             if (org.telegram.jamgram.JamgramFeatures.CLEAR_OR_DELETE_CHAT && !isTopic && !ChatObject.isMonoForum(currentChat)) {
                 clearHistoryItem = headerItem.lazilyAddSubItem(clear_history, R.drawable.msg_clear,
@@ -30814,6 +30815,11 @@ public class ChatActivity extends BaseFragment implements
                 icons.add(R.drawable.msg_calendar2);
             }
 
+            if (selectedObject != null && org.telegram.jamgram.MockChats.isMockUser(dialog_id) && org.telegram.jamgram.MockChats.isMockMessage(selectedObject.getId())) {
+                items.add(LocaleController.getString(R.string.JamgramMockEditDetails));
+                options.add(OPTION_JAMGRAM_MOCK_DETAILS);
+                icons.add(R.drawable.msg_calendar2);
+            }
             if (!org.telegram.jamgram.JamgramFeatures.FORWARD_AND_REPLY) {
                 // Only what the Jamgram server supports stays in the menu; the reaction bar above it is separate.
                 for (int i = options.size() - 1; i >= 0; i--) {
@@ -33119,6 +33125,10 @@ public class ChatActivity extends BaseFragment implements
         }
         boolean preserveDim = false;
         switch (option) {
+            case OPTION_JAMGRAM_MOCK_DETAILS: {
+                presentFragment(org.telegram.jamgram.MockChatEditorActivity.of(getDialogId(), selectedObject.getId()));
+                break;
+            }
             case OPTION_RETRY: {
                 final MessageObject object = selectedObject;
                 final MessageObject.GroupedMessages group = selectedObjectGroup;

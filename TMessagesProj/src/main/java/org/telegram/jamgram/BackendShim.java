@@ -278,6 +278,17 @@ public class BackendShim {
         return peer instanceof TLRPC.TL_inputPeerUser && MockChats.isMockUser(peer.user_id) ? peer.user_id : 0;
     }
 
+    private static boolean anyMock(ArrayList<Integer> ids) {
+        if (ids != null) {
+            for (int id : ids) {
+                if (MockChats.isMockMessage(id)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean allMock(ArrayList<Integer> ids) {
         if (ids == null || ids.isEmpty()) {
             return false;
@@ -290,13 +301,16 @@ public class BackendShim {
         return true;
     }
 
-    private static Call mockError(String what) {
+    private static Call mockRefusal(int stringRes) {
         return () -> {
-            throw new JamgramApi.ApiException(400, "MOCK_CHAT", what + " is not available in mock chats");
+            throw new JamgramApi.ApiException(400, "MOCK_CHAT", org.telegram.messenger.LocaleController.getString(stringRes));
         };
     }
 
-    /** Answers mock-chat requests on the device. Responses carry the current pts with a count of 0, so the client's sync state is untouched. */
+    /**
+     * Answers mock-chat requests on the device. Responses carry the current pts with a count of 0, which the client
+     * applies at once without touching its sync state with the server.
+     */
     private static Call mockRoute(int account, TLObject req) {
         final int pts = org.telegram.messenger.MessagesStorage.getInstance(account).getLastPtsValue();
         if (req instanceof TLRPC.TL_messages_getHistory && mockPeer(((TLRPC.TL_messages_getHistory) req).peer) != 0) {
@@ -305,7 +319,7 @@ public class BackendShim {
         } else if (req instanceof TLRPC.TL_messages_sendMessage && mockPeer(((TLRPC.TL_messages_sendMessage) req).peer) != 0) {
             TLRPC.TL_messages_sendMessage r = (TLRPC.TL_messages_sendMessage) req;
             return () -> {
-                MockChats.Message m = MockChats.addOutgoing(mockPeer(r.peer), r.message);
+                MockChats.Message m = MockChats.addOutgoing(mockPeer(r.peer), r.message, null, replyId(r.reply_to));
                 if (m == null) {
                     throw new JamgramApi.ApiException(400, "PEER_ID_INVALID", "this mock chat was deleted");
                 }
@@ -318,6 +332,96 @@ public class BackendShim {
                 out.pts_count = 0;
                 return out;
             };
+        } else if (req instanceof TLRPC.TL_messages_sendMedia && mockPeer(((TLRPC.TL_messages_sendMedia) req).peer) != 0) {
+            TLRPC.TL_messages_sendMedia r = (TLRPC.TL_messages_sendMedia) req;
+            return () -> {
+                TLRPC.TL_updates out = mockUpdates();
+                mockSend(out, mockPeer(r.peer), r.media, r.message, r.random_id, replyId(r.reply_to), pts);
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_sendMultiMedia && mockPeer(((TLRPC.TL_messages_sendMultiMedia) req).peer) != 0) {
+            TLRPC.TL_messages_sendMultiMedia r = (TLRPC.TL_messages_sendMultiMedia) req;
+            return () -> {
+                TLRPC.TL_updates out = mockUpdates();
+                for (TLRPC.TL_inputSingleMedia item : r.multi_media) {
+                    mockSend(out, mockPeer(r.peer), item.media, item.message, item.random_id, replyId(r.reply_to), pts);
+                }
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_uploadMedia && mockPeer(((TLRPC.TL_messages_uploadMedia) req).peer) != 0) {
+            TLRPC.TL_messages_uploadMedia r = (TLRPC.TL_messages_uploadMedia) req;
+            return () -> TlConverter.mediaFromJson(mockMedia(r.media), (int) (System.currentTimeMillis() / 1000));
+        } else if (req instanceof TLRPC.TL_messages_editMessage && mockPeer(((TLRPC.TL_messages_editMessage) req).peer) != 0) {
+            TLRPC.TL_messages_editMessage r = (TLRPC.TL_messages_editMessage) req;
+            return () -> {
+                MockChats.Message m = MockChats.change(r.id, msg -> {
+                    if (r.message != null && msg.call == null) {
+                        msg.text = r.message;
+                        msg.edited = true;
+                    }
+                });
+                if (m == null) {
+                    throw new JamgramApi.ApiException(400, "MESSAGE_ID_INVALID", "message not found");
+                }
+                TL_update.TL_updateEditMessage u = new TL_update.TL_updateEditMessage();
+                u.message = mockMessage(r.id);
+                u.pts = pts;
+                u.pts_count = 0;
+                TLRPC.TL_updates out = mockUpdates();
+                out.updates.add(u);
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_updatePinnedMessage && mockPeer(((TLRPC.TL_messages_updatePinnedMessage) req).peer) != 0) {
+            TLRPC.TL_messages_updatePinnedMessage r = (TLRPC.TL_messages_updatePinnedMessage) req;
+            return () -> {
+                MockChats.change(r.id, msg -> msg.pinned = !r.unpin);
+                TL_update.TL_updatePinnedMessages u = new TL_update.TL_updatePinnedMessages();
+                u.peer = TlConverter.peerUser(mockPeer(r.peer));
+                u.messages.add(r.id);
+                u.pinned = !r.unpin;
+                u.flags = u.pinned ? 1 : 0;
+                u.pts = pts;
+                u.pts_count = 0;
+                TLRPC.TL_updates out = mockUpdates();
+                out.updates.add(u);
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_unpinAllMessages && mockPeer(((TLRPC.TL_messages_unpinAllMessages) req).peer) != 0) {
+            long peer = mockPeer(((TLRPC.TL_messages_unpinAllMessages) req).peer);
+            return () -> {
+                MockChats.unpinAll(peer);
+                TLRPC.TL_messages_affectedHistory out = new TLRPC.TL_messages_affectedHistory();
+                out.pts = pts;
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_sendReaction && mockPeer(((TLRPC.TL_messages_sendReaction) req).peer) != 0) {
+            TLRPC.TL_messages_sendReaction r = (TLRPC.TL_messages_sendReaction) req;
+            return () -> {
+                String emoji = null;
+                for (TLRPC.Reaction reaction : r.reaction) {
+                    if (reaction instanceof TLRPC.TL_reactionEmoji) {
+                        emoji = ((TLRPC.TL_reactionEmoji) reaction).emoticon;
+                    }
+                }
+                final String chosen = emoji;
+                MockChats.change(r.msg_id, msg -> msg.myReaction = chosen);
+                TLRPC.Message m = mockMessage(r.msg_id);
+                TL_update.TL_updateMessageReactions u = new TL_update.TL_updateMessageReactions();
+                u.peer = TlConverter.peerUser(mockPeer(r.peer));
+                u.msg_id = r.msg_id;
+                u.reactions = m != null && m.reactions != null ? m.reactions : new TLRPC.TL_messageReactions();
+                TLRPC.TL_updates out = mockUpdates();
+                out.updates.add(u);
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_forwardMessages) {
+            TLRPC.TL_messages_forwardMessages r = (TLRPC.TL_messages_forwardMessages) req;
+            long to = mockPeer(r.to_peer);
+            if (to != 0) {
+                return () -> mockForwardIn(to, r, pts);
+            } else if (anyMock(r.id)) {
+                return mockRefusal(org.telegram.messenger.R.string.JamgramMockNoForwardOut);
+            }
         } else if (req instanceof TLRPC.TL_messages_readHistory && mockPeer(((TLRPC.TL_messages_readHistory) req).peer) != 0) {
             return () -> affected(pts);
         } else if (req instanceof TLRPC.TL_messages_setTyping && mockPeer(((TLRPC.TL_messages_setTyping) req).peer) != 0) {
@@ -326,6 +430,22 @@ public class BackendShim {
                 && MockChats.isMockUser(((TLRPC.TL_users_getFullUser) req).id.user_id)) {
             long id = ((TLRPC.TL_users_getFullUser) req).id.user_id;
             return () -> mockFullUser(id);
+        } else if (req instanceof TLRPC.TL_photos_getUserPhotos && ((TLRPC.TL_photos_getUserPhotos) req).user_id instanceof TLRPC.TL_inputUser
+                && MockChats.isMockUser(((TLRPC.TL_photos_getUserPhotos) req).user_id.user_id)) {
+            TLRPC.TL_photos_getUserPhotos r = (TLRPC.TL_photos_getUserPhotos) req;
+            return () -> {
+                TLRPC.TL_photos_photos out = new TLRPC.TL_photos_photos();
+                MockChats.Chat c = MockChats.get(r.user_id.user_id);
+                if (c != null) {
+                    out.users.add(MockChats.user(c, selfId()));
+                    JsonObject avatar = c.avatarId != 0 ? MockChats.mediaInfo(c.avatarId) : null;
+                    if (avatar != null && r.offset == 0) {
+                        out.photos.add(TlConverter.photoMedia(c.avatarId, avatar.get("width").getAsInt(), avatar.get("height").getAsInt(),
+                                avatar.get("size").getAsInt(), (int) (System.currentTimeMillis() / 1000)).photo);
+                    }
+                }
+                return out;
+            };
         } else if (req instanceof TLRPC.TL_messages_search && mockPeer(((TLRPC.TL_messages_search) req).peer) != 0) {
             TLRPC.TL_messages_search r = (TLRPC.TL_messages_search) req;
             return () -> mockSearch(mockPeer(r.peer), r);
@@ -351,36 +471,185 @@ public class BackendShim {
                 return out;
             };
         } else if (req instanceof TLRPC.TL_messages_getSearchCounters && mockPeer(((TLRPC.TL_messages_getSearchCounters) req).peer) != 0) {
+            TLRPC.TL_messages_getSearchCounters r = (TLRPC.TL_messages_getSearchCounters) req;
             return () -> {
                 Vector<TLRPC.TL_messages_searchCounter> out = new Vector<>(TLRPC.TL_messages_searchCounter::TLdeserialize);
-                for (TLRPC.MessagesFilter f : ((TLRPC.TL_messages_getSearchCounters) req).filters) {
+                MockChats.Chat c = MockChats.get(mockPeer(r.peer));
+                for (TLRPC.MessagesFilter f : r.filters) {
                     TLRPC.TL_messages_searchCounter counter = new TLRPC.TL_messages_searchCounter();
                     counter.filter = f;
+                    String filter = searchFilter(f);
+                    if (c != null && filter != null) {
+                        counter.count = mockMatches(c, "", filter, 0).size();
+                    }
                     out.objects.add(counter);
                 }
                 return out;
             };
-        }
-        // Everything else that would carry a mock chat to the server is refused.
-        if (req instanceof TLRPC.TL_messages_sendMedia && mockPeer(((TLRPC.TL_messages_sendMedia) req).peer) != 0
-                || req instanceof TLRPC.TL_messages_sendMultiMedia && mockPeer(((TLRPC.TL_messages_sendMultiMedia) req).peer) != 0
-                || req instanceof TLRPC.TL_messages_uploadMedia && mockPeer(((TLRPC.TL_messages_uploadMedia) req).peer) != 0) {
-            return mockError("Sending media");
-        } else if (req instanceof TLRPC.TL_messages_editMessage && mockPeer(((TLRPC.TL_messages_editMessage) req).peer) != 0) {
-            return mockError("Editing here (use Edit mock chat)");
-        } else if (req instanceof TLRPC.TL_messages_forwardMessages && (mockPeer(((TLRPC.TL_messages_forwardMessages) req).to_peer) != 0
-                || allMock(((TLRPC.TL_messages_forwardMessages) req).id))) {
-            return mockError("Forwarding");
-        } else if (req instanceof TLRPC.TL_messages_updatePinnedMessage && mockPeer(((TLRPC.TL_messages_updatePinnedMessage) req).peer) != 0
-                || req instanceof TLRPC.TL_messages_unpinAllMessages && mockPeer(((TLRPC.TL_messages_unpinAllMessages) req).peer) != 0) {
-            return mockError("Pinning");
-        } else if (req instanceof TLRPC.TL_messages_sendReaction && mockPeer(((TLRPC.TL_messages_sendReaction) req).peer) != 0) {
-            return mockError("Reactions");
         } else if (req instanceof TL_phone.requestCall && ((TL_phone.requestCall) req).user_id instanceof TLRPC.TL_inputUser
                 && MockChats.isMockUser(((TL_phone.requestCall) req).user_id.user_id)) {
-            return mockError("Calling");
+            return mockRefusal(org.telegram.messenger.R.string.JamgramMockNoCalls);
         }
         return null;
+    }
+
+    private static int replyId(TLRPC.InputReplyTo replyTo) {
+        return replyTo instanceof TLRPC.TL_inputReplyToMessage && replyTo.reply_to_peer_id == null ? replyTo.reply_to_msg_id : 0;
+    }
+
+    private static TLRPC.TL_updates mockUpdates() {
+        TLRPC.TL_updates out = new TLRPC.TL_updates();
+        out.date = (int) (System.currentTimeMillis() / 1000);
+        return out;
+    }
+
+    /** The stored version of a mock message as the client models it. */
+    private static TLRPC.Message mockMessage(int id) {
+        MockChats.Chat c = MockChats.chatWithMessage(id);
+        return c == null ? null : MockChats.message(c, c.find(id), selfId());
+    }
+
+    /** Adds a sent message to the response the way a server send does: its id for the random id, then the message. */
+    private static void addMockSent(TLRPC.TL_updates out, long peer, MockChats.Message m, long randomId, int pts) {
+        TL_update.TL_updateMessageID idUpdate = new TL_update.TL_updateMessageID();
+        idUpdate.id = m.id;
+        idUpdate.random_id = randomId;
+        out.updates.add(idUpdate);
+        TL_update.TL_updateNewMessage newMessage = new TL_update.TL_updateNewMessage();
+        newMessage.message = MockChats.message(MockChats.get(peer), m, selfId());
+        newMessage.pts = pts;
+        newMessage.pts_count = 0;
+        out.updates.add(newMessage);
+    }
+
+    private static void mockSend(TLRPC.TL_updates out, long peer, TLRPC.InputMedia media, String caption, long randomId, int replyTo, int pts) throws JamgramApi.ApiException {
+        // A link preview would ask the server to fetch the page, so mock chats keep links as plain text.
+        JsonObject info = media instanceof TLRPC.TL_inputMediaWebPage ? null : mockMedia(media);
+        MockChats.Message m = MockChats.addOutgoing(peer, caption, info, replyTo);
+        if (m == null) {
+            throw new JamgramApi.ApiException(400, "PEER_ID_INVALID", "this mock chat was deleted");
+        }
+        addMockSent(out, peer, m, randomId, pts);
+    }
+
+    /** Stores what the client uploaded for a mock chat on the device (or finds a file stored before, for albums). */
+    private static JsonObject mockMedia(TLRPC.InputMedia media) throws JamgramApi.ApiException {
+        if (media instanceof TLRPC.TL_inputMediaPhoto || media instanceof TLRPC.TL_inputMediaDocument) {
+            long id = media instanceof TLRPC.TL_inputMediaPhoto ? ((TLRPC.TL_inputMediaPhoto) media).id.id : ((TLRPC.TL_inputMediaDocument) media).id.id;
+            JsonObject info = MockChats.isMockMedia(id) ? MockChats.mediaInfo(id) : null;
+            if (info == null) {
+                throw new JamgramApi.ApiException(400, "MEDIA_INVALID", "file not found");
+            }
+            return info;
+        }
+        TLRPC.InputFile file;
+        String mime;
+        String name = null;
+        boolean asFile = false;
+        JsonObject extra = new JsonObject();
+        if (media instanceof TLRPC.TL_inputMediaUploadedPhoto) {
+            file = ((TLRPC.TL_inputMediaUploadedPhoto) media).file;
+            mime = "image/jpeg";
+        } else if (media instanceof TLRPC.TL_inputMediaUploadedDocument) {
+            TLRPC.TL_inputMediaUploadedDocument doc = (TLRPC.TL_inputMediaUploadedDocument) media;
+            file = doc.file;
+            mime = doc.mime_type;
+            asFile = doc.force_file;
+            for (TLRPC.DocumentAttribute attr : doc.attributes) {
+                if (attr instanceof TLRPC.TL_documentAttributeFilename) {
+                    name = attr.file_name;
+                } else if (attr instanceof TLRPC.TL_documentAttributeVideo && attr.round_message) {
+                    extra.addProperty("round", true);
+                } else if (attr instanceof TLRPC.TL_documentAttributeAudio && attr.voice) {
+                    extra.addProperty("voice", true);
+                    extra.addProperty("duration", (int) Math.round(attr.duration));
+                    if (attr.waveform != null) {
+                        extra.addProperty("waveform", android.util.Base64.encodeToString(attr.waveform, android.util.Base64.NO_WRAP));
+                    }
+                }
+            }
+            if (extra.has("voice") && (mime == null || !mime.startsWith("audio/"))) {
+                mime = "audio/ogg";
+            }
+        } else {
+            throw new JamgramApi.ApiException(400, "MEDIA_INVALID", "this kind of attachment is not supported");
+        }
+        java.io.File assembled = new java.io.File(org.telegram.messenger.ApplicationLoader.applicationContext.getCacheDir(), "jamgram_mock_upload_" + file.id);
+        try {
+            java.util.List<java.io.File> parts = new ArrayList<>();
+            uploadBody(file, parts); // checks that every part arrived
+            try (java.io.OutputStream out = new java.io.FileOutputStream(assembled)) {
+                for (java.io.File part : parts) {
+                    out.write(java.nio.file.Files.readAllBytes(part.toPath()));
+                }
+            }
+            JsonObject info = MockChats.storeFile(assembled, mime, name, asFile);
+            if (extra.size() > 0) {
+                info = MockChats.annotate(info.get("id").getAsLong(), extra);
+            }
+            forgetUpload(file);
+            return info;
+        } catch (java.io.IOException e) {
+            throw new JamgramApi.ApiException(500, "UPLOAD_FAILED", String.valueOf(e.getMessage()));
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            assembled.delete();
+        }
+    }
+
+    /** Copies messages into a mock chat: from another mock chat, or from a real chat (read from the server, kept here). */
+    private static TLObject mockForwardIn(long to, TLRPC.TL_messages_forwardMessages req, int pts) throws JamgramApi.ApiException {
+        TLRPC.TL_updates out = mockUpdates();
+        ArrayList<Integer> real = new ArrayList<>();
+        for (int id : req.id) {
+            if (!MockChats.isMockMessage(id)) {
+                real.add(id);
+            }
+        }
+        java.util.Map<Integer, JsonObject> realMessages = new java.util.HashMap<>();
+        if (!real.isEmpty()) {
+            StringBuilder ids = new StringBuilder();
+            for (int id : real) {
+                ids.append(ids.length() == 0 ? "" : ",").append(id);
+            }
+            JsonObject res = JamgramApi.get("/v1/messages/by-ids?ids=" + ids, true);
+            for (com.google.gson.JsonElement e : res.getAsJsonArray("messages")) {
+                realMessages.put(e.getAsJsonObject().get("id").getAsInt(), e.getAsJsonObject());
+            }
+            out.users.addAll(TlConverter.users(res.getAsJsonArray("users"), selfId())); // authors named in the copies
+        }
+        for (int i = 0; i < req.id.size(); i++) {
+            int id = req.id.get(i);
+            MockChats.Message source;
+            long author;
+            int authorDate;
+            if (MockChats.isMockMessage(id)) {
+                MockChats.Chat from = MockChats.chatWithMessage(id);
+                MockChats.Message m = from == null ? null : from.find(id);
+                if (m == null || m.call != null) {
+                    continue;
+                }
+                source = m;
+                author = m.fwdDate != 0 ? m.fwdFromId : m.out ? selfId() : from.userId;
+                authorDate = m.fwdDate != 0 ? m.fwdDate : m.date;
+            } else {
+                JsonObject j = realMessages.get(id);
+                if (j == null || j.has("service")) {
+                    continue;
+                }
+                source = new MockChats.Message();
+                source.text = j.has("text") ? j.get("text").getAsString() : "";
+                source.media = j.has("media") ? j.getAsJsonObject("media") : null;
+                JsonObject fwd = j.has("fwd_from") ? j.getAsJsonObject("fwd_from") : null;
+                author = fwd != null ? fwd.get("from_id").getAsLong() : j.get("from_id").getAsLong();
+                authorDate = fwd != null ? fwd.get("date").getAsInt() : j.get("date").getAsInt();
+            }
+            MockChats.Message copy = MockChats.addForwarded(to, source, req.drop_author ? 0 : author, req.drop_author ? 0 : authorDate);
+            if (copy != null) {
+                addMockSent(out, to, copy, req.random_id.get(i), pts);
+            }
+        }
+        return out;
     }
 
     private static TLRPC.TL_messages_affectedMessages affected(int pts) {
@@ -394,7 +663,7 @@ public class BackendShim {
         TLRPC.TL_messages_messages out = new TLRPC.TL_messages_messages();
         long self = selfId();
         for (MockChats.Message m : newestFirst) {
-            out.messages.add(TlConverter.message(MockChats.messageJson(c, m, self), self, false));
+            out.messages.add(MockChats.message(c, m, self));
         }
         out.users.add(MockChats.user(c, self));
         return out;
@@ -416,20 +685,36 @@ public class BackendShim {
         return mockPage(c, page);
     }
 
-    private static TLObject mockSearch(long userId, TLRPC.TL_messages_search req) {
-        MockChats.Chat c = MockChats.get(userId);
-        boolean plain = req.filter == null || req.filter instanceof TLRPC.TL_inputMessagesFilterEmpty;
-        if (c == null || !plain || req.from_id != null || req.add_offset < 0) {
-            return new TLRPC.TL_messages_messages();
-        }
-        String q = req.q == null ? "" : req.q.trim().toLowerCase();
+    /** Messages of a mock chat that match a search, newest first; filter is one of searchFilter's names. */
+    private static ArrayList<MockChats.Message> mockMatches(MockChats.Chat c, String query, String filter, int offsetId) {
+        String q = query == null ? "" : query.trim().toLowerCase();
         ArrayList<MockChats.Message> hits = new ArrayList<>();
         for (int i = c.messages.size() - 1; i >= 0; i--) {
             MockChats.Message m = c.messages.get(i);
-            if ((req.offset_id == 0 || m.id < req.offset_id) && m.text.toLowerCase().contains(q)) {
+            String type = m.media == null || !m.media.has("type") ? "" : m.media.get("type").getAsString();
+            boolean kind;
+            switch (filter) {
+                case "photo": kind = type.equals("photo"); break;
+                case "video": kind = type.equals("video"); break;
+                case "photo_video": kind = type.equals("photo") || type.equals("video"); break;
+                case "document": kind = type.equals("document"); break;
+                case "pinned": kind = m.pinned; break;
+                default: kind = m.call == null;
+            }
+            if (kind && (offsetId == 0 || m.id < offsetId) && m.text.toLowerCase().contains(q)) {
                 hits.add(m);
             }
         }
+        return hits;
+    }
+
+    private static TLObject mockSearch(long userId, TLRPC.TL_messages_search req) {
+        MockChats.Chat c = MockChats.get(userId);
+        String filter = searchFilter(req.filter);
+        if (c == null || filter == null || req.from_id != null || req.add_offset < 0) {
+            return new TLRPC.TL_messages_messages();
+        }
+        ArrayList<MockChats.Message> hits = mockMatches(c, req.q, filter, req.offset_id);
         TLRPC.TL_messages_messages page = mockPage(c, hits);
         TLRPC.TL_messages_messagesSlice out = new TLRPC.TL_messages_messagesSlice();
         out.messages.addAll(page.messages);
@@ -445,7 +730,7 @@ public class BackendShim {
             boolean any = false;
             for (MockChats.Message m : c.messages) {
                 if (ids.contains(m.id)) {
-                    out.messages.add(TlConverter.message(MockChats.messageJson(c, m, self), self, false));
+                    out.messages.add(MockChats.message(c, m, self));
                     any = true;
                 }
             }
@@ -466,12 +751,44 @@ public class BackendShim {
         full.id = id;
         full.user = user;
         full.about = "";
+        full.can_pin_message = true;
+        full.flags |= 1 << 7;
         full.settings = new TLRPC.TL_peerSettings();
         full.notify_settings = new TLRPC.TL_peerNotifySettings();
+        if (c.avatarId != 0) {
+            JsonObject avatar = MockChats.mediaInfo(c.avatarId);
+            if (avatar != null) {
+                full.profile_photo = TlConverter.photoMedia(c.avatarId, avatar.get("width").getAsInt(), avatar.get("height").getAsInt(),
+                        avatar.get("size").getAsInt(), (int) (System.currentTimeMillis() / 1000)).photo;
+                full.flags |= 4;
+            }
+        }
         TLRPC.TL_users_userFull out = new TLRPC.TL_users_userFull();
         out.full_user = full;
         out.users.add(user);
         return out;
+    }
+
+    /** Serves a byte range of a file stored for a mock chat. */
+    private static TLObject mockFile(long id, boolean thumb, long offset, int limit) throws JamgramApi.ApiException {
+        if (thumb) {
+            JsonObject info = MockChats.mediaInfo(id);
+            if (info == null || !info.has("thumb_id")) {
+                throw new JamgramApi.ApiException(400, "LOCATION_INVALID", "no preview");
+            }
+            id = info.get("thumb_id").getAsLong();
+        }
+        java.io.File f = MockChats.mediaFile(id);
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            long start = Math.min(offset, raf.length());
+            int length = (int) Math.max(0, Math.min(limit, raf.length() - start));
+            byte[] data = new byte[length];
+            raf.seek(start);
+            raf.readFully(data);
+            return fileResult(data, 0, length);
+        } catch (java.io.IOException e) {
+            throw new JamgramApi.ApiException(400, "LOCATION_INVALID", "file not found");
+        }
     }
 
     // ---- auth (sign-in is handled by JamgramLoginActivity, which talks to the API directly) ----
@@ -1634,6 +1951,13 @@ public class BackendShim {
     }
 
     private static TLObject getFile(TLRPC.TL_upload_getFile req) throws JamgramApi.ApiException {
+        if (req.location instanceof TLRPC.TL_inputDocumentFileLocation && MockChats.isMockMedia(req.location.id)) {
+            return mockFile(req.location.id, req.location.thumb_size != null && !req.location.thumb_size.isEmpty(), req.offset, req.limit);
+        } else if (req.location instanceof TLRPC.TL_inputPhotoFileLocation && MockChats.isMockMedia(req.location.id)) {
+            return mockFile(req.location.id, false, req.offset, req.limit);
+        } else if (req.location instanceof TLRPC.TL_inputPeerPhotoFileLocation && MockChats.isMockMedia(((TLRPC.TL_inputPeerPhotoFileLocation) req.location).photo_id)) {
+            return mockFile(((TLRPC.TL_inputPeerPhotoFileLocation) req.location).photo_id, false, req.offset, req.limit);
+        }
         byte[] data;
         int offset = 0;
         if (req.location instanceof TLRPC.TL_inputDocumentFileLocation && ReactionCatalog.isIcon(req.location.id)) {

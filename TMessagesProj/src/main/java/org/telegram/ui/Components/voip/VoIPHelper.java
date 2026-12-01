@@ -74,6 +74,16 @@ public class VoIPHelper {
 	private static final int VOIP_SUPPORT_ID = 4244000;
 
 	public static void startCall(TLRPC.User user, boolean videoCall, boolean canVideoCall, final Activity activity, TLRPC.UserFull userFull, AccountInstance accountInstance) {
+		if (user != null && org.telegram.jamgram.MockChats.isMockUser(user.id)) {
+			// A mock person exists only on this phone, so there is nobody to call; calls are drawn as entries instead.
+			if (activity != null) {
+				new AlertDialog.Builder(activity)
+						.setMessage(LocaleController.getString(R.string.JamgramMockNoCalls))
+						.setPositiveButton(LocaleController.getString(R.string.OK), null)
+						.show();
+			}
+			return;
+		}
 		if (accountInstance == null ? MessagesController.getInstance(UserConfig.selectedAccount).isFrozen() : accountInstance.getMessagesController().isFrozen()) {
 			AccountFrozenAlert.show(accountInstance == null ? UserConfig.selectedAccount : accountInstance.getCurrentAccount());
 			return;
