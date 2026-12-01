@@ -2247,6 +2247,9 @@ public class DialogCell extends BaseCell implements StoriesListPlaceProvider.Ava
                         nameString = showTopicIconInName ? ForumUtilities.getTopicSpannedName(forumTopic, Theme.dialogs_namePaint[paintIndex], topicIconInName, false) : AndroidUtilities.escape(forumTopic.title);
                     } else {
                         nameString = AndroidUtilities.escape(UserObject.getUserName(user));
+                        if (org.telegram.jamgram.MockChats.isMockUser(user.id)) {
+                            nameString = nameString + " · mock"; // only in the chat list, so mock chats are never mistaken for real ones
+                        }
                     }
                 }
                 if (nameString != null && nameString.length() == 0) {

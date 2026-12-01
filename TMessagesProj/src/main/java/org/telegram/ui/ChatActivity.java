@@ -1665,6 +1665,7 @@ public class ChatActivity extends BaseFragment implements
     private final static int charge_fee = 72;
 
     private final static int chat_menu_topic_create = 73;
+    private final static int jamgram_edit_mock_chat = 900;
 
     private final static int id_chat_compose_panel = 1000;
 
@@ -3797,6 +3798,8 @@ public class ChatActivity extends BaseFragment implements
                         return;
                     }
                     showDialog(AlertsCreator.createTTLAlert(getParentActivity(), currentEncryptedChat, themeDelegate).create());
+                } else if (id == jamgram_edit_mock_chat) {
+                    presentFragment(org.telegram.jamgram.MockChatEditorActivity.of(getDialogId()));
                 } else if (id == clear_history || id == delete_chat || id == auto_delete_timer) {
                     if (getParentActivity() == null) {
                         return;
@@ -4401,6 +4404,9 @@ public class ChatActivity extends BaseFragment implements
             }
             if (currentUser != null && currentUser.self && getDialogId() != UserObject.VERIFY) {
                 headerItem.lazilyAddSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
+            }
+            if (currentUser != null && org.telegram.jamgram.MockChats.isMockUser(currentUser.id)) {
+                headerItem.lazilyAddSubItem(jamgram_edit_mock_chat, R.drawable.msg_edit, "Edit mock chat");
             }
             if (org.telegram.jamgram.JamgramFeatures.CLEAR_OR_DELETE_CHAT && !isTopic && !ChatObject.isMonoForum(currentChat)) {
                 clearHistoryItem = headerItem.lazilyAddSubItem(clear_history, R.drawable.msg_clear,

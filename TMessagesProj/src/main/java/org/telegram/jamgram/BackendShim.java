@@ -114,6 +114,10 @@ public class BackendShim {
     }
 
     private static Call route(int account, TLObject req) {
+        Call mock = mockRoute(account, req);
+        if (mock != null) {
+            return mock;
+        }
         if (req instanceof TLRPC.TL_auth_logOut) {
             return BackendShim::logOut;
         } else if (req instanceof TLRPC.TL_users_getUsers) {
@@ -268,6 +272,208 @@ public class BackendShim {
         return null;
     }
 
+    // ---- mock chats: built on this device and answered here, never sent to the server ----
+
+    private static long mockPeer(TLRPC.InputPeer peer) {
+        return peer instanceof TLRPC.TL_inputPeerUser && MockChats.isMockUser(peer.user_id) ? peer.user_id : 0;
+    }
+
+    private static boolean allMock(ArrayList<Integer> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return false;
+        }
+        for (int id : ids) {
+            if (!MockChats.isMockMessage(id)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Call mockError(String what) {
+        return () -> {
+            throw new JamgramApi.ApiException(400, "MOCK_CHAT", what + " is not available in mock chats");
+        };
+    }
+
+    /** Answers mock-chat requests on the device. Responses carry the current pts with a count of 0, so the client's sync state is untouched. */
+    private static Call mockRoute(int account, TLObject req) {
+        final int pts = org.telegram.messenger.MessagesStorage.getInstance(account).getLastPtsValue();
+        if (req instanceof TLRPC.TL_messages_getHistory && mockPeer(((TLRPC.TL_messages_getHistory) req).peer) != 0) {
+            TLRPC.TL_messages_getHistory r = (TLRPC.TL_messages_getHistory) req;
+            return () -> mockHistory(mockPeer(r.peer), r.offset_id, r.add_offset, r.limit);
+        } else if (req instanceof TLRPC.TL_messages_sendMessage && mockPeer(((TLRPC.TL_messages_sendMessage) req).peer) != 0) {
+            TLRPC.TL_messages_sendMessage r = (TLRPC.TL_messages_sendMessage) req;
+            return () -> {
+                MockChats.Message m = MockChats.addOutgoing(mockPeer(r.peer), r.message);
+                if (m == null) {
+                    throw new JamgramApi.ApiException(400, "PEER_ID_INVALID", "this mock chat was deleted");
+                }
+                TLRPC.TL_updateShortSentMessage out = new TLRPC.TL_updateShortSentMessage();
+                out.flags = 2;
+                out.out = true;
+                out.id = m.id;
+                out.date = m.date;
+                out.pts = pts;
+                out.pts_count = 0;
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_readHistory && mockPeer(((TLRPC.TL_messages_readHistory) req).peer) != 0) {
+            return () -> affected(pts);
+        } else if (req instanceof TLRPC.TL_messages_setTyping && mockPeer(((TLRPC.TL_messages_setTyping) req).peer) != 0) {
+            return TLRPC.TL_boolTrue::new;
+        } else if (req instanceof TLRPC.TL_users_getFullUser && ((TLRPC.TL_users_getFullUser) req).id instanceof TLRPC.TL_inputUser
+                && MockChats.isMockUser(((TLRPC.TL_users_getFullUser) req).id.user_id)) {
+            long id = ((TLRPC.TL_users_getFullUser) req).id.user_id;
+            return () -> mockFullUser(id);
+        } else if (req instanceof TLRPC.TL_messages_search && mockPeer(((TLRPC.TL_messages_search) req).peer) != 0) {
+            TLRPC.TL_messages_search r = (TLRPC.TL_messages_search) req;
+            return () -> mockSearch(mockPeer(r.peer), r);
+        } else if (req instanceof TLRPC.TL_messages_getMessages && allMock(((TLRPC.TL_messages_getMessages) req).id)) {
+            ArrayList<Integer> ids = ((TLRPC.TL_messages_getMessages) req).id;
+            return () -> mockMessages(ids);
+        } else if (req instanceof TLRPC.TL_messages_deleteMessages && allMock(((TLRPC.TL_messages_deleteMessages) req).id)) {
+            ArrayList<Integer> ids = ((TLRPC.TL_messages_deleteMessages) req).id;
+            return () -> {
+                MockChats.deleteMessages(ids);
+                return affected(pts);
+            };
+        } else if (req instanceof TLRPC.TL_messages_deleteHistory && mockPeer(((TLRPC.TL_messages_deleteHistory) req).peer) != 0) {
+            TLRPC.TL_messages_deleteHistory r = (TLRPC.TL_messages_deleteHistory) req;
+            return () -> {
+                if (r.just_clear) {
+                    MockChats.clearHistory(mockPeer(r.peer));
+                } else {
+                    MockChats.delete(mockPeer(r.peer));
+                }
+                TLRPC.TL_messages_affectedHistory out = new TLRPC.TL_messages_affectedHistory();
+                out.pts = pts;
+                return out;
+            };
+        } else if (req instanceof TLRPC.TL_messages_getSearchCounters && mockPeer(((TLRPC.TL_messages_getSearchCounters) req).peer) != 0) {
+            return () -> {
+                Vector<TLRPC.TL_messages_searchCounter> out = new Vector<>(TLRPC.TL_messages_searchCounter::TLdeserialize);
+                for (TLRPC.MessagesFilter f : ((TLRPC.TL_messages_getSearchCounters) req).filters) {
+                    TLRPC.TL_messages_searchCounter counter = new TLRPC.TL_messages_searchCounter();
+                    counter.filter = f;
+                    out.objects.add(counter);
+                }
+                return out;
+            };
+        }
+        // Everything else that would carry a mock chat to the server is refused.
+        if (req instanceof TLRPC.TL_messages_sendMedia && mockPeer(((TLRPC.TL_messages_sendMedia) req).peer) != 0
+                || req instanceof TLRPC.TL_messages_sendMultiMedia && mockPeer(((TLRPC.TL_messages_sendMultiMedia) req).peer) != 0
+                || req instanceof TLRPC.TL_messages_uploadMedia && mockPeer(((TLRPC.TL_messages_uploadMedia) req).peer) != 0) {
+            return mockError("Sending media");
+        } else if (req instanceof TLRPC.TL_messages_editMessage && mockPeer(((TLRPC.TL_messages_editMessage) req).peer) != 0) {
+            return mockError("Editing here (use Edit mock chat)");
+        } else if (req instanceof TLRPC.TL_messages_forwardMessages && (mockPeer(((TLRPC.TL_messages_forwardMessages) req).to_peer) != 0
+                || allMock(((TLRPC.TL_messages_forwardMessages) req).id))) {
+            return mockError("Forwarding");
+        } else if (req instanceof TLRPC.TL_messages_updatePinnedMessage && mockPeer(((TLRPC.TL_messages_updatePinnedMessage) req).peer) != 0
+                || req instanceof TLRPC.TL_messages_unpinAllMessages && mockPeer(((TLRPC.TL_messages_unpinAllMessages) req).peer) != 0) {
+            return mockError("Pinning");
+        } else if (req instanceof TLRPC.TL_messages_sendReaction && mockPeer(((TLRPC.TL_messages_sendReaction) req).peer) != 0) {
+            return mockError("Reactions");
+        } else if (req instanceof TL_phone.requestCall && ((TL_phone.requestCall) req).user_id instanceof TLRPC.TL_inputUser
+                && MockChats.isMockUser(((TL_phone.requestCall) req).user_id.user_id)) {
+            return mockError("Calling");
+        }
+        return null;
+    }
+
+    private static TLRPC.TL_messages_affectedMessages affected(int pts) {
+        TLRPC.TL_messages_affectedMessages out = new TLRPC.TL_messages_affectedMessages();
+        out.pts = pts;
+        out.pts_count = 0;
+        return out;
+    }
+
+    private static TLRPC.TL_messages_messages mockPage(MockChats.Chat c, java.util.List<MockChats.Message> newestFirst) {
+        TLRPC.TL_messages_messages out = new TLRPC.TL_messages_messages();
+        long self = selfId();
+        for (MockChats.Message m : newestFirst) {
+            out.messages.add(TlConverter.message(MockChats.messageJson(c, m, self), self, false));
+        }
+        out.users.add(MockChats.user(c, self));
+        return out;
+    }
+
+    private static TLObject mockHistory(long userId, int offsetId, int addOffset, int limit) {
+        MockChats.Chat c = MockChats.get(userId);
+        if (c == null || addOffset < 0) {
+            return c == null ? new TLRPC.TL_messages_messages() : mockPage(c, new ArrayList<>());
+        }
+        limit = Math.max(1, Math.min(limit == 0 ? 50 : limit, 100));
+        ArrayList<MockChats.Message> page = new ArrayList<>();
+        for (int i = c.messages.size() - 1; i >= 0 && page.size() < limit; i--) {
+            MockChats.Message m = c.messages.get(i);
+            if (offsetId == 0 || m.id < offsetId) {
+                page.add(m);
+            }
+        }
+        return mockPage(c, page);
+    }
+
+    private static TLObject mockSearch(long userId, TLRPC.TL_messages_search req) {
+        MockChats.Chat c = MockChats.get(userId);
+        boolean plain = req.filter == null || req.filter instanceof TLRPC.TL_inputMessagesFilterEmpty;
+        if (c == null || !plain || req.from_id != null || req.add_offset < 0) {
+            return new TLRPC.TL_messages_messages();
+        }
+        String q = req.q == null ? "" : req.q.trim().toLowerCase();
+        ArrayList<MockChats.Message> hits = new ArrayList<>();
+        for (int i = c.messages.size() - 1; i >= 0; i--) {
+            MockChats.Message m = c.messages.get(i);
+            if ((req.offset_id == 0 || m.id < req.offset_id) && m.text.toLowerCase().contains(q)) {
+                hits.add(m);
+            }
+        }
+        TLRPC.TL_messages_messages page = mockPage(c, hits);
+        TLRPC.TL_messages_messagesSlice out = new TLRPC.TL_messages_messagesSlice();
+        out.messages.addAll(page.messages);
+        out.users.addAll(page.users);
+        out.count = hits.size();
+        return out;
+    }
+
+    private static TLObject mockMessages(ArrayList<Integer> ids) {
+        TLRPC.TL_messages_messages out = new TLRPC.TL_messages_messages();
+        long self = selfId();
+        for (MockChats.Chat c : MockChats.all()) {
+            boolean any = false;
+            for (MockChats.Message m : c.messages) {
+                if (ids.contains(m.id)) {
+                    out.messages.add(TlConverter.message(MockChats.messageJson(c, m, self), self, false));
+                    any = true;
+                }
+            }
+            if (any) {
+                out.users.add(MockChats.user(c, self));
+            }
+        }
+        return out;
+    }
+
+    private static TLObject mockFullUser(long id) throws JamgramApi.ApiException {
+        MockChats.Chat c = MockChats.get(id);
+        if (c == null) {
+            throw new JamgramApi.ApiException(400, "USER_ID_INVALID", "this mock chat was deleted");
+        }
+        TLRPC.User user = MockChats.user(c, selfId());
+        TLRPC.TL_userFull full = new TLRPC.TL_userFull();
+        full.id = id;
+        full.user = user;
+        full.about = "";
+        full.settings = new TLRPC.TL_peerSettings();
+        full.notify_settings = new TLRPC.TL_peerNotifySettings();
+        TLRPC.TL_users_userFull out = new TLRPC.TL_users_userFull();
+        out.full_user = full;
+        out.users.add(user);
+        return out;
+    }
+
     // ---- auth (sign-in is handled by JamgramLoginActivity, which talks to the API directly) ----
 
     private static TLObject logOut() throws JamgramApi.ApiException {
@@ -306,6 +512,7 @@ public class BackendShim {
     }
 
     private static ArrayList<TLRPC.User> fetchUsers(Set<Long> ids) throws JamgramApi.ApiException {
+        ids.removeIf(MockChats::isMockUser); // mock people exist only on this device
         if (ids.isEmpty()) {
             return new ArrayList<>();
         }
@@ -332,10 +539,18 @@ public class BackendShim {
 
     private static TLObject getUsers(TLRPC.TL_users_getUsers req) throws JamgramApi.ApiException {
         Set<Long> ids = new HashSet<>();
-        for (TLRPC.InputUser input : req.id) {
-            ids.add(inputUserId(input));
-        }
         Vector<TLRPC.User> out = new Vector<>(TLRPC.User::TLdeserialize);
+        for (TLRPC.InputUser input : req.id) {
+            long id = inputUserId(input);
+            if (MockChats.isMockUser(id)) {
+                MockChats.Chat c = MockChats.get(id);
+                if (c != null) {
+                    out.objects.add(MockChats.user(c, selfId()));
+                }
+            } else {
+                ids.add(id);
+            }
+        }
         out.objects.addAll(fetchUsers(ids));
         return out;
     }
@@ -455,7 +670,13 @@ public class BackendShim {
             return new TLRPC.TL_messages_dialogs();
         }
         int limit = Math.max(1, Math.min(req.limit == 0 ? 50 : req.limit, 100));
-        return TlConverter.dialogs(JamgramApi.get("/v1/dialogs?limit=" + limit, true), selfId());
+        TLRPC.TL_messages_dialogs out = TlConverter.dialogs(JamgramApi.get("/v1/dialogs?limit=" + limit, true), selfId());
+        TLRPC.TL_messages_dialogs mock = MockChats.dialogs(selfId());
+        out.dialogs.addAll(mock.dialogs);
+        out.messages.addAll(mock.messages);
+        out.users.addAll(mock.users);
+        out.count = out.dialogs.size();
+        return out;
     }
 
     private static TLObject getPeerDialogs(TLRPC.TL_messages_getPeerDialogs req) throws JamgramApi.ApiException {
@@ -470,8 +691,17 @@ public class BackendShim {
                 }
             }
         }
-        JsonObject res = JamgramApi.get("/v1/dialogs?limit=100", true);
-        TLRPC.TL_messages_dialogs all = TlConverter.dialogs(res, selfId());
+        TLRPC.TL_messages_dialogs all;
+        boolean mockOnly = !wanted.isEmpty() && wanted.stream().allMatch(MockChats::isMockUser);
+        if (mockOnly) {
+            all = new TLRPC.TL_messages_dialogs(); // only mock chats: the server has nothing to add
+        } else {
+            all = TlConverter.dialogs(JamgramApi.get("/v1/dialogs?limit=100", true), selfId());
+        }
+        TLRPC.TL_messages_dialogs mock = MockChats.dialogs(selfId());
+        all.dialogs.addAll(mock.dialogs);
+        all.messages.addAll(mock.messages);
+        all.users.addAll(mock.users);
         TLRPC.TL_messages_peerDialogs out = new TLRPC.TL_messages_peerDialogs();
         for (int i = 0; i < all.dialogs.size(); i++) {
             TLRPC.Peer dp = all.dialogs.get(i).peer;
@@ -482,7 +712,13 @@ public class BackendShim {
         }
         out.users.addAll(all.users);
         out.chats.addAll(all.chats);
-        out.state = TlConverter.state(JamgramApi.get("/v1/updates/state", true));
+        if (mockOnly) {
+            out.state = new TLRPC.TL_updates_state();
+            out.state.pts = org.telegram.messenger.MessagesStorage.getInstance(org.telegram.messenger.UserConfig.selectedAccount).getLastPtsValue();
+            out.state.date = (int) (System.currentTimeMillis() / 1000);
+        } else {
+            out.state = TlConverter.state(JamgramApi.get("/v1/updates/state", true));
+        }
         return out;
     }
 
