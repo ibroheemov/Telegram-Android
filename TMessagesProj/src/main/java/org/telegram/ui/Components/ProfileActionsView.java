@@ -629,6 +629,9 @@ public class ProfileActionsView extends View {
     }
 
     public void addCameraAction() {
+        if (!org.telegram.jamgram.JamgramFeatures.PROFILE_PHOTOS) {
+            return;
+        }
         Action action = new Action(ActionButton.SET_PHOTO);
         action.key = KEY_SET_PHOTO;
         actions.add(action);

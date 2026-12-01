@@ -66,6 +66,12 @@ public class ChatActivityActionsButtonsLayout extends LinearLayout {
 
         addView(replyButton.button, LayoutHelper.createLinear(0, 56, 1f, 1, 0, -1, 0));
         addView(forwardButton.button, LayoutHelper.createLinear(0, 56, 1f, -1, 0, 1, 0));
+        setVisibility(VISIBLE);
+    }
+
+    @Override
+    public void setVisibility(int visibility) {
+        super.setVisibility(org.telegram.jamgram.JamgramFeatures.FORWARD_AND_REPLY ? visibility : GONE);
     }
 
     public void setReplyButtonOnClickListener(View.OnClickListener listener) {

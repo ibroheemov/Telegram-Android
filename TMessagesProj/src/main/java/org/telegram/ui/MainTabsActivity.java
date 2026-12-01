@@ -411,6 +411,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     public boolean openContactsSelector(View anchor) {
+        if (!org.telegram.jamgram.JamgramFeatures.CALLS) {
+            return false;
+        }
         if (getContext() == null || getParentActivity() == null) return false;
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.msg_contact_add, getString(R.string.NewContact), () -> {
@@ -432,6 +435,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     public boolean openCallsSelector(View anchor) {
+        if (!org.telegram.jamgram.JamgramFeatures.CALLS) {
+            return false;
+        }
         if (getContext() == null || getParentActivity() == null) return false;
         final ItemOptions o = ItemOptions.makeOptions(this, anchor);
         o.add(R.drawable.menu_call_create, getString(R.string.GroupCallCreate2), () -> CallLogActivity.openCreateCall(this));
@@ -460,6 +466,9 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private Integer pendingFolderId;
 
     private boolean openFoldersSelector(View anchor) {
+        if (!org.telegram.jamgram.JamgramFeatures.CALLS) {
+            return false;
+        }
         if (getContext() == null || getParentActivity() == null) return false;
         final ArrayList<MessagesController.DialogFilter> filters = getMessagesController().getDialogFilters();
         if (filters == null || filters.size() <= 1) return false;
@@ -621,7 +630,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         });
 
         ItemOptions o = ItemOptions.makeOptions(this, button);
-        if (UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT) {
+        if (org.telegram.jamgram.JamgramFeatures.MULTI_ACCOUNT && UserConfig.getActivatedAccountsCount() < UserConfig.MAX_ACCOUNT_COUNT) {
             o.add(R.drawable.msg_addbot, getString(R.string.AddAccount), () -> {
                 int freeAccounts = 0;
                 Integer availableAccount = null;
@@ -1163,7 +1172,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     private boolean accountSwitchHintShown;
 
     private void showAccountChangeHint() {
-        if (accountSwitchHintShown) return;
+        if (!org.telegram.jamgram.JamgramFeatures.MULTI_ACCOUNT || accountSwitchHintShown) return;
 
         if (accountSwitchHint == null && HintsController.Hint.AccountSwitchHint.show()) {
             AndroidUtilities.runOnUIThread(() -> {

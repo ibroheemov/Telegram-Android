@@ -106,7 +106,26 @@ public class FragmentFloatingButton extends FrameLayout implements FactorAnimato
         animatorProgressVisible.setValue(visible, animated);
     }
 
+    private boolean alwaysHidden;
+
+    /** Keeps the button hidden even when the screen later tries to show it. */
+    public FragmentFloatingButton hideAlways(boolean hide) {
+        alwaysHidden = hide;
+        if (hide) {
+            setVisibility(GONE);
+        }
+        return this;
+    }
+
+    @Override
+    public void setVisibility(int visibility) {
+        super.setVisibility(alwaysHidden ? GONE : visibility);
+    }
+
     public void setButtonVisible(boolean visible, boolean animated) {
+        if (alwaysHidden) {
+            visible = false;
+        }
         animatorButtonVisible.setValue(visible, animated);
     }
 

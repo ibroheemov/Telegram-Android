@@ -49,6 +49,7 @@ dependencies {
     implementation 'com.google.mlkit:language-id:17.0.6'
     implementation 'com.android.billingclient:billing:7.1.1'
     implementation 'com.google.code.gson:gson:2.11.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'com.google.guava:guava:31.1-android'
     implementation 'com.google.android.play:integrity:1.3.0'
     implementation 'com.google.android.gms:play-services-safetynet:18.0.1'
@@ -114,6 +115,9 @@ android {
         targetSdkVersion 35
 
         vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
+
+        // The Jamgram server the app talks to. Use -PjamgramBaseUrl=http://10.0.2.2:8080 for a local server on the emulator.
+        buildConfigField "String", "JAMGRAM_BASE_URL", "\"" + (project.findProperty('jamgramBaseUrl') ?: 'https://jamgram.opketme.uz') + "\""
 
         multiDexEnabled true
 

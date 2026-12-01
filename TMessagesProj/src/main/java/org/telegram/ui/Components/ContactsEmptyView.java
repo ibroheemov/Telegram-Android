@@ -79,6 +79,7 @@ public class ContactsEmptyView extends LinearLayout {
         ssb.append("  ").append(getString(R.string.NewContact));
         button.setText(ssb, false);
         addView(button, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 44, Gravity.CENTER_HORIZONTAL | Gravity.TOP));
+        button.setVisibility(GONE);
     }
 
     protected void onInviteClick() {

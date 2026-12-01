@@ -2782,6 +2782,11 @@ public class ChatActivityEnterView extends FrameLayout implements
 
             attachButton = new ImageView(context) {
                 @Override
+                public void setVisibility(int visibility) {
+                    super.setVisibility(org.telegram.jamgram.JamgramFeatures.ATTACHMENTS ? visibility : View.GONE);
+                }
+
+                @Override
                 public boolean dispatchTouchEvent(MotionEvent event) {
                     if (getAlpha() < 0.5f) return false;
                     return super.dispatchTouchEvent(event);
@@ -2799,6 +2804,7 @@ public class ChatActivityEnterView extends FrameLayout implements
                 delegate.didPressAttachButton();
             });
             attachButton.setContentDescription(getString(R.string.AccDescrAttachButton));
+            attachButton.setVisibility(View.VISIBLE);
             updateFieldRight(1);
         }
 
@@ -7852,6 +7858,14 @@ public class ChatActivityEnterView extends FrameLayout implements
     }
 
     public void checkSendButton(boolean animated) {
+        checkSendButtonInternal(animated);
+        if (!org.telegram.jamgram.JamgramFeatures.VOICE_MESSAGES && sendButtonContainer != null && messageEditText != null) {
+            // Without voice messages the microphone has no use, so the button only shows when there is text to send.
+            sendButtonContainer.setVisibility(messageEditText.length() > 0 ? VISIBLE : GONE);
+        }
+    }
+
+    private void checkSendButtonInternal(boolean animated) {
         if (editingMessageObject != null || recordingAudioVideo) {
             return;
         }

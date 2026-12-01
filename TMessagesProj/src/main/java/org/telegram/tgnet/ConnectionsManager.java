@@ -392,6 +392,9 @@ public class ConnectionsManager extends BaseController {
         if (BuildVars.LOGS_ENABLED) {
             FileLog.d("send request " + object + " with token = " + requestToken);
         }
+        if (org.telegram.jamgram.BackendShim.handle(currentAccount, object, onComplete, onCompleteTimestamp)) {
+            return;
+        }
         try {
             NativeByteBuffer buffer = new NativeByteBuffer(object.getObjectSize());
             object.serializeToStream(buffer);
@@ -604,10 +607,11 @@ public class ConnectionsManager extends BaseController {
     }
 
     public int getConnectionState() {
-        if (connectionState == ConnectionStateConnected && isUpdating) {
+        int state = org.telegram.jamgram.BackendShim.ENABLED ? org.telegram.jamgram.JamgramRealtime.connectionState() : connectionState;
+        if (state == ConnectionStateConnected && isUpdating) {
             return ConnectionStateUpdating;
         }
-        return connectionState;
+        return state;
     }
 
     public void setUserId(long id) {
@@ -620,11 +624,14 @@ public class ConnectionsManager extends BaseController {
             FileLog.d("selected ip strategy " + selectedStrategy);
         }
         native_setIpStrategy(currentAccount, selectedStrategy);
-        native_setNetworkAvailable(currentAccount, ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), ApplicationLoader.isConnectionSlow());
+        if (org.telegram.jamgram.BackendShim.ENABLED) {
+            org.telegram.jamgram.JamgramRealtime.ensureConnected(currentAccount);
+        }
+        native_setNetworkAvailable(currentAccount, !org.telegram.jamgram.BackendShim.ENABLED && ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), ApplicationLoader.isConnectionSlow());
     }
 
     public void setPushConnectionEnabled(boolean value) {
-        native_setPushConnectionEnabled(currentAccount, value);
+        native_setPushConnectionEnabled(currentAccount, value && !org.telegram.jamgram.BackendShim.ENABLED);
     }
 
     public void init(int version, int layer, int apiId, String deviceModel, String systemVersion, String appVersion, String langCode, String systemLangCode, String configPath, String logPath, String regId, String cFingerprint, int timezoneOffset, long userId, boolean userPremium, boolean enablePushConnection) {
@@ -668,7 +675,7 @@ public class ConnectionsManager extends BaseController {
             packageId = "";
         }
 
-        native_init(currentAccount, version, layer, apiId, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, logPath, regId, cFingerprint, installer, packageId, timezoneOffset, userId, userPremium, enablePushConnection, ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), SharedConfig.measureDevicePerformanceClass());
+        native_init(currentAccount, version, layer, apiId, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, logPath, regId, cFingerprint, installer, packageId, timezoneOffset, userId, userPremium, enablePushConnection && !org.telegram.jamgram.BackendShim.ENABLED, !org.telegram.jamgram.BackendShim.ENABLED && ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), SharedConfig.measureDevicePerformanceClass());
         checkConnection();
     }
 
@@ -714,6 +721,9 @@ public class ConnectionsManager extends BaseController {
     }
 
     public void resumeNetworkMaybe() {
+        if (org.telegram.jamgram.BackendShim.ENABLED) {
+            return;
+        }
         native_resumeNetwork(currentAccount, true);
     }
 
@@ -782,7 +792,9 @@ public class ConnectionsManager extends BaseController {
                 getContactsController().checkContacts();
             }
             lastPauseTime = 0;
-            native_resumeNetwork(currentAccount, false);
+            if (!org.telegram.jamgram.BackendShim.ENABLED) {
+                native_resumeNetwork(currentAccount, false);
+            }
         }
     }
 
@@ -825,7 +837,22 @@ public class ConnectionsManager extends BaseController {
         });
     }
 
+    /** Called by the native layer, which has no MTProto session in this build and would log every user out on start. */
     public static void onLogout(final int currentAccount) {
+        if (org.telegram.jamgram.BackendShim.ENABLED) {
+            return;
+        }
+        logoutOnUiThread(currentAccount);
+    }
+
+    /** Signs out because the Jamgram session is no longer valid on the server. */
+    public static void forceLogout(final int currentAccount) {
+        org.telegram.jamgram.JamgramRealtime.stop();
+        org.telegram.jamgram.JamgramSession.clear();
+        logoutOnUiThread(currentAccount);
+    }
+
+    private static void logoutOnUiThread(final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
             AccountInstance accountInstance = AccountInstance.getInstance(currentAccount);
             if (accountInstance.getUserConfig().getClientUserId() != 0) {

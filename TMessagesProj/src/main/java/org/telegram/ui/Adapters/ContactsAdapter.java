@@ -246,9 +246,9 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                 if (isAdmin) {
                     return row < 1;
                 } else if (needPhonebook) {
-                    return row < 2;
+                    return row < (org.telegram.jamgram.JamgramFeatures.CALLS ? 2 : 0);
                 } else {
-                    return row < 3;
+                    return row < (org.telegram.jamgram.JamgramFeatures.CHANNELS ? 3 : 1);
                 }
             } else {
                 if (isEmpty) {
@@ -346,9 +346,9 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                 if (isAdmin) {
                     return (includeSearch ? 1 : 0) + 3;
                 } else if (needPhonebook) {
-                    return (includeSearch ? 1 : 0) + 4;
+                    return (includeSearch ? 1 : 0) + (org.telegram.jamgram.JamgramFeatures.CALLS ? 4 : 2);
                 } else {
-                    return (includeSearch ? 1 : 0) + 4;
+                    return (includeSearch ? 1 : 0) + (org.telegram.jamgram.JamgramFeatures.CHANNELS ? 4 : 3);
                 }
             } else {
                 if (isEmpty) {
@@ -652,6 +652,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                         return (sortType == SORT_TYPE_BY_NAME || sortType == SORT_TYPE_BY_TIME ? HEADER_CELL : GRAY_CELL);
                     }
                 } else if (needPhonebook) {
+                    // Invite Friends and Recent Calls are hidden; keep the original numbering by skipping their slots.
+                    if (!org.telegram.jamgram.JamgramFeatures.CALLS) {
+                        position += 2;
+                    }
                     if (position < 2) {
                         return TEXT_CELL;
                     }
@@ -662,6 +666,10 @@ public class ContactsAdapter extends RecyclerListView.SectionsAdapter {
                         return isEmpty ? SHADOW_CELL : (sortType == SORT_TYPE_BY_NAME || sortType == SORT_TYPE_BY_TIME ? HEADER_CELL : GRAY_CELL);
                     }
                 } else {
+                    // New Channel is hidden; keep the original numbering by skipping its slot.
+                    if (!org.telegram.jamgram.JamgramFeatures.CHANNELS && position >= 1) {
+                        position++;
+                    }
                     if (position == 2) {
                         return SHADOW_CELL;
                     }

@@ -27,6 +27,12 @@ public class GcmPushListenerService extends FirebaseMessagingService {
             FileLog.d("FCM received data: " + data + " from: " + from);
         }
 
+        if (org.telegram.jamgram.BackendShim.ENABLED) {
+            if ("sync".equals(data.get("type")) || "call".equals(data.get("type"))) {
+                org.telegram.jamgram.JamgramRealtime.wakeAndSync();
+            }
+            return;
+        }
         PushListenerController.processRemoteMessage(PushListenerController.PUSH_TYPE_FIREBASE, data.get("p"), time);
     }
 

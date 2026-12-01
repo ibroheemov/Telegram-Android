@@ -1576,11 +1576,11 @@ public class MessagesController extends BaseController implements NotificationCe
         remoteConfigLoaded = mainPreferences.getBoolean("remoteConfigLoaded", false);
         secretWebpagePreview = mainPreferences.getInt("secretWebpage2", 2);
         maxGroupCount = mainPreferences.getInt("maxGroupCount", 200);
-        maxMegagroupCount = mainPreferences.getInt("maxMegagroupCount", 10000);
+        maxMegagroupCount = mainPreferences.getInt("maxMegagroupCount", 200);
         maxRecentGifsCount = mainPreferences.getInt("maxRecentGifsCount", 200);
         maxRecentStickersCount = mainPreferences.getInt("maxRecentStickersCount", 30);
         maxFaveStickersCount = mainPreferences.getInt("maxFaveStickersCount", 5);
-        maxEditTime = mainPreferences.getInt("maxEditTime", 3600);
+        maxEditTime = mainPreferences.getInt("maxEditTime", 172800);
         ratingDecay = mainPreferences.getInt("ratingDecay", 2419200);
         linkPrefix = mainPreferences.getString("linkPrefix", "t.me");
         callReceiveTimeout = mainPreferences.getInt("callReceiveTimeout", 20000);
@@ -1772,7 +1772,7 @@ public class MessagesController extends BaseController implements NotificationCe
         businessChatLinksLimit = mainPreferences.getInt("businessChatLinksLimit", 100);
         channelRevenueWithdrawalEnabled = mainPreferences.getBoolean("channelRevenueWithdrawalEnabled", false);
         newNoncontactPeersRequirePremiumWithoutOwnpremium = mainPreferences.getBoolean("newNoncontactPeersRequirePremiumWithoutOwnpremium", false);
-        reactionsUniqMax = mainPreferences.getInt("reactionsUniqMax", 11);
+        reactionsUniqMax = mainPreferences.getInt("reactionsUniqMax", 1);
         premiumManageSubscriptionUrl = mainPreferences.getString("premiumManageSubscriptionUrl", ApplicationLoader.isStandaloneBuild() ? "https://t.me/premiumbot?start=status" : "https://play.google.com/store/account/subscriptions?sku=telegram_premium&package=org.telegram.messenger");
         androidDisableRoundCamera2 = mainPreferences.getBoolean("androidDisableRoundCamera2", true);
         storiesPinnedToTopCountMax = mainPreferences.getInt("storiesPinnedToTopCountMax", 3);

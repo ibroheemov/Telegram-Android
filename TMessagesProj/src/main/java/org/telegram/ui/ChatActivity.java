@@ -4359,7 +4359,7 @@ public class ChatActivity extends BaseFragment implements
                 headerItem.lazilyAddSubItem(open_direct, R.drawable.msg_markunread, getString(R.string.ChannelOpenDirect));
                 headerItem.setSubItemShown(open_direct, ChatObject.isChannel(currentChat) && !ChatObject.isMonoForum(currentChat) && currentChat.linked_monoforum_id != 0 && ChatObject.canManageMonoForum(currentAccount, -currentChat.linked_monoforum_id));
             }
-            if (currentUser != null && chatMode != MODE_SAVED) {
+            if (org.telegram.jamgram.JamgramFeatures.VOICE_CALLS && currentUser != null && chatMode != MODE_SAVED) {
                 headerItem.lazilyAddSubItem(call, R.drawable.msg_callback, LocaleController.getString(R.string.Call));
                 headerItem.lazilyAddSubItem(video_call, R.drawable.msg_videocall, LocaleController.getString(R.string.VideoCall));
                 if (userFull != null && userFull.phone_calls_available) {
@@ -4375,7 +4375,7 @@ public class ChatActivity extends BaseFragment implements
                 }
             }
 
-            if (searchItem != null) {
+            if (org.telegram.jamgram.JamgramFeatures.MESSAGE_SEARCH && searchItem != null) {
                 headerItem.lazilyAddSubItem(search, R.drawable.msg_search, LocaleController.getString(R.string.Search));
             }
             if (ChatObject.isBoostSupported(currentChat) && (getUserConfig().isPremium() || ChatObject.isBoosted(chatInfo) || ChatObject.hasAdminRights(currentChat))) {
@@ -4384,7 +4384,7 @@ public class ChatActivity extends BaseFragment implements
             }
             translateItem = headerItem.lazilyAddSubItem(translate, R.drawable.msg_translate, LocaleController.getString(R.string.TranslateMessage));
             updateTranslateItemVisibility();
-            if (currentChat != null && !currentChat.creator && !ChatObject.hasAdminRights(currentChat)) {
+            if (org.telegram.jamgram.JamgramFeatures.REPORTING && currentChat != null && !currentChat.creator && !ChatObject.hasAdminRights(currentChat)) {
                 headerItem.lazilyAddSubItem(report, R.drawable.msg_report, LocaleController.getString(R.string.ReportChat));
             }
             if (currentUser != null && currentUser.id != UserObject.VERIFY && currentUser.id != UserObject.REPLY_BOT) {
@@ -4396,13 +4396,13 @@ public class ChatActivity extends BaseFragment implements
             if (currentChat != null && !isTopic) {
                 viewAsTopics = headerItem.lazilyAddSubItem(view_as_topics, R.drawable.msg_topics, LocaleController.getString(R.string.TopicViewAsTopics));
             }
-            if (themeDelegate.isThemeChangeAvailable(true)) {
+            if (org.telegram.jamgram.JamgramFeatures.WALLPAPERS && themeDelegate.isThemeChangeAvailable(true)) {
                 headerItem.lazilyAddSubItem(change_colors, R.drawable.msg_background, LocaleController.getString(R.string.SetWallpapers));
             }
             if (currentUser != null && currentUser.self && getDialogId() != UserObject.VERIFY) {
                 headerItem.lazilyAddSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
             }
-            if (!isTopic && !ChatObject.isMonoForum(currentChat)) {
+            if (org.telegram.jamgram.JamgramFeatures.CLEAR_OR_DELETE_CHAT && !isTopic && !ChatObject.isMonoForum(currentChat)) {
                 clearHistoryItem = headerItem.lazilyAddSubItem(clear_history, R.drawable.msg_clear,
                     LocaleController.getString(UserObject.isBotForum(currentUser) ? R.string.ClearAllHistory : R.string.ClearHistory));
             }
@@ -4430,7 +4430,7 @@ public class ChatActivity extends BaseFragment implements
                         }
                         headerItem.lazilyAddSubItem(delete_chat, R.drawable.msg_block2, LocaleController.getString(R.string.DeleteAndBlock)).setColors(getThemedColor(Theme.key_text_RedRegular), getThemedColor(Theme.key_text_RedRegular));
                         updateBotButtons();
-                    } else {
+                    } else if (org.telegram.jamgram.JamgramFeatures.CLEAR_OR_DELETE_CHAT) {
                         headerItem.lazilyAddSubItem(delete_chat, R.drawable.msg_delete, LocaleController.getString(R.string.DeleteChatUser));
                     }
                 }
@@ -10226,17 +10226,17 @@ public class ChatActivity extends BaseFragment implements
 
         if (currentEncryptedChat == null) {
             final boolean isSavedMessages = getDialogId() == getUserConfig().getClientUserId() && (chatMode == 0 || chatMode == MODE_SAVED);
-            actionModeViews.add(actionMode.addItemWithWidth(save_to, R.drawable.msg_download, dp(48), LocaleController.getString(R.string.SaveToMusic)));
+            actionModeViews.add(actionMode.addItemWithWidth(save_to, R.drawable.msg_download, dp(48), LocaleController.getString(R.string.SaveToMusic)).hideAlways(true));
             actionModeViews.add(actionMode.addItemWithWidth(edit, R.drawable.msg_edit, dp(48), LocaleController.getString(R.string.Edit)));
             if (isSavedMessages) {
                 actionModeViews.add(actionMode.addItemWithWidth(tag_message, R.drawable.menu_tag_edit, dp(48), LocaleController.getString(R.string.AccDescrTagMessage)));
             }
-            actionModeViews.add(actionMode.addItemWithWidth(star, R.drawable.msg_fave, dp(48), LocaleController.getString(R.string.AddToFavorites)));
+            actionModeViews.add(actionMode.addItemWithWidth(star, R.drawable.msg_fave, dp(48), LocaleController.getString(R.string.AddToFavorites)).hideAlways(true));
             actionModeViews.add(actionMode.addItemWithWidth(copy, R.drawable.msg_copy, dp(48), LocaleController.getString(R.string.Copy)));
             if (!isSavedMessages && getDialogId() != UserObject.VERIFY) {
-                actionModeViews.add(actionMode.addItemWithWidth(forward, R.drawable.msg_forward, dp(48), LocaleController.getString(R.string.Forward)));
+                actionModeViews.add(actionMode.addItemWithWidth(forward, R.drawable.msg_forward, dp(48), LocaleController.getString(R.string.Forward)).hideAlways(!org.telegram.jamgram.JamgramFeatures.FORWARD_AND_REPLY));
             }
-            actionModeViews.add(actionMode.addItemWithWidth(share, R.drawable.msg_shareout, dp(48), LocaleController.getString(R.string.ShareFile)));
+            actionModeViews.add(actionMode.addItemWithWidth(share, R.drawable.msg_shareout, dp(48), LocaleController.getString(R.string.ShareFile)).hideAlways(true));
             actionModeViews.add(actionMode.addItemWithWidth(delete, R.drawable.msg_delete, dp(48), LocaleController.getString(R.string.Delete)));
         } else {
             actionModeViews.add(actionMode.addItemWithWidth(edit, R.drawable.msg_edit, dp(48), LocaleController.getString(R.string.Edit)));
@@ -29188,7 +29188,7 @@ public class ChatActivity extends BaseFragment implements
                 if (topChatPanelView == null) {
                     return;
                 }
-                addContactItem.setVisibility(View.VISIBLE);
+                addContactItem.setVisibility(org.telegram.jamgram.JamgramFeatures.ADD_CONTACT_BY_PHONE ? View.VISIBLE : View.GONE);
                 addContactItem.setText(LocaleController.getString(R.string.AddToContacts));
                 addToContactsButton.setVisibility(View.VISIBLE);
                 if (showArchive) {
@@ -29211,7 +29211,7 @@ public class ChatActivity extends BaseFragment implements
                 if (topChatPanelView == null) {
                     return;
                 }
-                addContactItem.setVisibility(View.VISIBLE);
+                addContactItem.setVisibility(org.telegram.jamgram.JamgramFeatures.ADD_CONTACT_BY_PHONE ? View.VISIBLE : View.GONE);
                 addToContactsButton.setVisibility(View.VISIBLE);
                 addContactItem.setText(LocaleController.getString(R.string.ShareMyContactInfo));
                 addToContactsButton.setText(LocaleController.getString(R.string.ShareMyPhoneNoCaps));
@@ -29223,7 +29223,7 @@ public class ChatActivity extends BaseFragment implements
                     if (topChatPanelView == null) {
                         return;
                     }
-                    addContactItem.setVisibility(View.VISIBLE);
+                    addContactItem.setVisibility(org.telegram.jamgram.JamgramFeatures.ADD_CONTACT_BY_PHONE ? View.VISIBLE : View.GONE);
                     addContactItem.setText(LocaleController.getString(R.string.ShareMyContactInfo));
                     addToContactsButton.setTag(2);
                 } else if (addContactItem != null) {
@@ -30808,6 +30808,22 @@ public class ChatActivity extends BaseFragment implements
                 icons.add(R.drawable.msg_calendar2);
             }
 
+            if (!org.telegram.jamgram.JamgramFeatures.FORWARD_AND_REPLY) {
+                // Only what the Jamgram server supports stays in the menu; the reaction bar above it is separate.
+                for (int i = options.size() - 1; i >= 0; i--) {
+                    int option = options.get(i);
+                    if (option != OPTION_COPY && option != OPTION_DELETE && option != OPTION_EDIT && option != OPTION_RETRY && option != OPTION_CANCEL_SENDING
+                            && option != OPTION_SAVE_TO_GALLERY && option != OPTION_SAVE_TO_GALLERY2 && option != OPTION_SAVE_TO_DOWNLOADS_OR_MUSIC && option != OPTION_SHARE) {
+                        options.remove(i);
+                        if (i < items.size()) {
+                            items.remove(i);
+                        }
+                        if (i < icons.size()) {
+                            icons.remove(i);
+                        }
+                    }
+                }
+            }
             if (options.isEmpty() && optionsView == null) {
                 return false;
             }

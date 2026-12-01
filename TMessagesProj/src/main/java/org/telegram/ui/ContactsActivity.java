@@ -934,7 +934,7 @@ public class ContactsActivity extends BaseFragment implements FactorAnimator.Tar
         });
 
         if (!createSecretChat && !returnAsResult) {
-            floatingButton = new FragmentFloatingButton(context, resourceProvider);
+            floatingButton = new FragmentFloatingButton(context, resourceProvider).hideAlways(!org.telegram.jamgram.JamgramFeatures.ADD_CONTACT_BY_PHONE);
             contentView.addView(floatingButton, FragmentFloatingButton.createDefaultLayoutParams());
             floatingButton.setOnClickListener(v -> {
                 if (MessagesController.getInstance(currentAccount).isFrozen()) {

@@ -2635,4 +2635,20 @@ public class ActionBarMenuItem extends FrameLayout {
         cell.setLayoutParams(layoutParams);
         return cell;
     }
+
+    private boolean alwaysHidden;
+
+    /** Keeps the item hidden even when later code tries to show it. */
+    public ActionBarMenuItem hideAlways(boolean hide) {
+        alwaysHidden = hide;
+        if (hide) {
+            setVisibility(GONE);
+        }
+        return this;
+    }
+
+    @Override
+    public void setVisibility(int visibility) {
+        super.setVisibility(alwaysHidden ? GONE : visibility);
+    }
 }
