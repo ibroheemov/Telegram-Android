@@ -8,13 +8,13 @@ public final class JamgramFeatures {
 
     public static final boolean CALLS = false; // call log and the tab long-press menus
     public static final boolean VOICE_CALLS = true;
-    public static final boolean MESSAGE_SEARCH = false;
+    public static final boolean MESSAGE_SEARCH = true;
     public static final boolean REPORTING = false;
-    public static final boolean CLEAR_OR_DELETE_CHAT = false;
+    public static final boolean CLEAR_OR_DELETE_CHAT = true;
     public static final boolean WALLPAPERS = false;
     public static final boolean CHANNELS = false;
     public static final boolean STORIES = false;
-    public static final boolean FORWARD_AND_REPLY = false;
+    public static final boolean FORWARD_AND_REPLY = true;
     public static final boolean ATTACHMENTS = true; // photos only: the attach sheet offers Gallery and Camera
     public static final boolean PROFILE_PHOTOS = true;
     public static final boolean VOICE_MESSAGES = false;

@@ -188,6 +188,8 @@ public final class TlConverter {
                 a.photo = photoMedia(photoId, 640, 640, 0, 0).photo;
                 return a;
             }
+            case "pin_message":
+                return new TLRPC.TL_messageActionPinMessage();
             case "phone_call": {
                 TLRPC.TL_messageActionPhoneCall a = new TLRPC.TL_messageActionPhoneCall();
                 a.video = s.has("video") && s.get("video").getAsBoolean();
@@ -485,6 +487,28 @@ public final class TlConverter {
             m.dialog_id = peerId;
         }
         m.unread = markUnread && !out && !service;
+        if (num(j, "reply_to") > 0) {
+            TLRPC.TL_messageReplyHeader reply = new TLRPC.TL_messageReplyHeader();
+            reply.reply_to_msg_id = num(j, "reply_to");
+            reply.flags |= 1 << 4;
+            m.reply_to = reply;
+            m.flags |= TLRPC.MESSAGE_FLAG_REPLY;
+        }
+        if (has(j, "fwd_from")) {
+            JsonObject f = j.getAsJsonObject("fwd_from");
+            TLRPC.TL_messageFwdHeader fwd = new TLRPC.TL_messageFwdHeader();
+            fwd.date = num(f, "date");
+            if (lng(f, "from_id") != 0) {
+                fwd.from_id = peerUser(lng(f, "from_id"));
+                fwd.flags |= 1;
+            }
+            m.fwd_from = fwd;
+            m.flags |= TLRPC.MESSAGE_FLAG_FWD;
+        }
+        if (has(j, "pinned") && j.get("pinned").getAsBoolean()) {
+            m.pinned = true;
+            m.flags |= 1 << 24;
+        }
         if (has(j, "edited_at")) {
             m.edit_date = j.get("edited_at").getAsInt();
             m.flags |= FLAG_MESSAGE_EDIT_DATE;
@@ -515,6 +539,33 @@ public final class TlConverter {
         out.users.addAll(users(res.getAsJsonArray("users"), selfId));
         out.chats.addAll(chats(res.has("chats") ? res.getAsJsonArray("chats") : null, selfId));
         out.count = out.dialogs.size();
+        return out;
+    }
+
+    /** A page of search results; count is the total number of matches. */
+    public static TLRPC.TL_messages_messagesSlice searchResults(JsonObject res, long selfId) {
+        TLRPC.TL_messages_messagesSlice out = new TLRPC.TL_messages_messagesSlice();
+        for (JsonElement e : res.getAsJsonArray("messages")) {
+            out.messages.add(message(e.getAsJsonObject(), selfId, false));
+        }
+        out.users.addAll(users(res.getAsJsonArray("users"), selfId));
+        out.chats.addAll(chats(res.has("chats") ? res.getAsJsonArray("chats") : null, selfId));
+        out.count = num(res, "count");
+        return out;
+    }
+
+    /** Wraps the requester's own events from a response ({events, users, chats}) as Updates. */
+    public static TLRPC.TL_updates eventsUpdates(JsonObject res, long selfId) {
+        TLRPC.TL_updates out = new TLRPC.TL_updates();
+        for (JsonElement e : res.getAsJsonArray("events")) {
+            TLRPC.Update u = update(e.getAsJsonObject(), selfId);
+            if (u != null) {
+                out.updates.add(u);
+            }
+        }
+        out.users.addAll(users(res.getAsJsonArray("users"), selfId));
+        out.chats.addAll(chats(res.has("chats") ? res.getAsJsonArray("chats") : null, selfId));
+        out.date = (int) (System.currentTimeMillis() / 1000);
         return out;
     }
 
@@ -567,6 +618,18 @@ public final class TlConverter {
             case "edit_message": {
                 TL_update.TL_updateEditMessage u = new TL_update.TL_updateEditMessage();
                 u.message = message(ev.getAsJsonObject("message"), selfId, false);
+                u.pts = pts;
+                u.pts_count = 1;
+                return u;
+            }
+            case "pinned_messages": {
+                TL_update.TL_updatePinnedMessages u = new TL_update.TL_updatePinnedMessages();
+                u.peer = peer(ev.getAsJsonObject("peer"));
+                for (JsonElement id : ev.getAsJsonArray("ids")) {
+                    u.messages.add(id.getAsInt());
+                }
+                u.pinned = has(ev, "pinned") && ev.get("pinned").getAsBoolean();
+                u.flags = u.pinned ? 1 : 0;
                 u.pts = pts;
                 u.pts_count = 1;
                 return u;

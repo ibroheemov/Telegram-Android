@@ -7860,8 +7860,9 @@ public class ChatActivityEnterView extends FrameLayout implements
     public void checkSendButton(boolean animated) {
         checkSendButtonInternal(animated);
         if (!org.telegram.jamgram.JamgramFeatures.VOICE_MESSAGES && sendButtonContainer != null && messageEditText != null) {
-            // Without voice messages the microphone has no use, so the button only shows when there is text to send.
-            sendButtonContainer.setVisibility(messageEditText.length() > 0 ? VISIBLE : GONE);
+            // Without voice messages the microphone has no use, so the button only shows when there is something to send.
+            boolean forwarding = delegate != null && delegate.hasForwardingMessages();
+            sendButtonContainer.setVisibility(messageEditText.length() > 0 || forwarding ? VISIBLE : GONE);
         }
     }
 

@@ -55,13 +55,16 @@ public class BackendShim {
                 || req instanceof TLRPC.TL_messages_createChat || req instanceof TLRPC.TL_messages_addChatUser
                 || req instanceof TLRPC.TL_messages_deleteChatUser || req instanceof TLRPC.TL_messages_editChatTitle
                 || req instanceof TLRPC.TL_messages_editMessage || req instanceof TLRPC.TL_messages_deleteMessages
-                || req instanceof TLRPC.TL_messages_sendReaction || req instanceof TLRPC.TL_messages_editChatPhoto || req instanceof TLRPC.TL_messages_sendMedia || req instanceof TLRPC.TL_messages_sendMultiMedia;
+                || req instanceof TLRPC.TL_messages_sendReaction || req instanceof TLRPC.TL_messages_editChatPhoto || req instanceof TLRPC.TL_messages_sendMedia || req instanceof TLRPC.TL_messages_sendMultiMedia
+                || req instanceof TLRPC.TL_messages_forwardMessages || req instanceof TLRPC.TL_messages_deleteHistory
+                || req instanceof TLRPC.TL_messages_updatePinnedMessage || req instanceof TLRPC.TL_messages_unpinAllMessages;
         (ordered ? ORDERED : PARALLEL).execute(() -> {
             TLObject result = null;
             TLRPC.TL_error error = null;
             try {
                 result = runWithRetry(finalCall, ordered);
             } catch (JamgramApi.ApiException e) {
+                Log.w(TAG, req.getClass().getSimpleName() + " failed: " + e.status + " " + e.getMessage());
                 error = e.toTlError();
                 if (e.status == 401) {
                     // The session is gone on the server: sign out like Telegram does for AUTH_KEY_UNREGISTERED.
@@ -236,6 +239,22 @@ public class BackendShim {
             return TLRPC.TL_messages_savedReactionsTagsNotModified::new;
         } else if (req instanceof TLRPC.TL_upload_getFile) {
             return () -> getFile((TLRPC.TL_upload_getFile) req);
+        } else if (req instanceof TLRPC.TL_messages_getMessages) {
+            return () -> getMessages((TLRPC.TL_messages_getMessages) req);
+        } else if (req instanceof TLRPC.TL_messages_forwardMessages) {
+            return () -> forwardMessages((TLRPC.TL_messages_forwardMessages) req);
+        } else if (req instanceof TLRPC.TL_messages_deleteHistory) {
+            return () -> deleteHistory((TLRPC.TL_messages_deleteHistory) req);
+        } else if (req instanceof TLRPC.TL_messages_search) {
+            return () -> search((TLRPC.TL_messages_search) req);
+        } else if (req instanceof TLRPC.TL_messages_searchGlobal) {
+            return () -> searchGlobal((TLRPC.TL_messages_searchGlobal) req);
+        } else if (req instanceof TLRPC.TL_messages_getSearchCounters) {
+            return () -> searchCounters((TLRPC.TL_messages_getSearchCounters) req);
+        } else if (req instanceof TLRPC.TL_messages_updatePinnedMessage) {
+            return () -> updatePinnedMessage((TLRPC.TL_messages_updatePinnedMessage) req);
+        } else if (req instanceof TLRPC.TL_messages_unpinAllMessages) {
+            return () -> unpinAllMessages((TLRPC.TL_messages_unpinAllMessages) req);
         }
         return null;
     }
@@ -327,6 +346,10 @@ public class BackendShim {
         full.about = me != null && me.has("bio") ? me.get("bio").getAsString() : "";
         full.phone_calls_available = id != selfId();
         full.flags |= 16;
+        if (id != selfId()) {
+            full.can_pin_message = true; // pins in private chats are shared by both sides
+            full.flags |= 1 << 7;
+        }
         full.settings = new TLRPC.TL_peerSettings();
         full.notify_settings = new TLRPC.TL_peerNotifySettings();
         TLRPC.TL_users_userFull out = new TLRPC.TL_users_userFull();
@@ -471,6 +494,7 @@ public class BackendShim {
         body.add("peer", peerJson(req.peer));
         body.addProperty("text", req.message);
         body.addProperty("random_id", req.random_id);
+        addReplyTo(body, req.reply_to);
         JsonObject res = JamgramApi.post("/v1/messages", body, true);
         JsonObject msg = res.getAsJsonObject("message");
 
@@ -482,6 +506,166 @@ public class BackendShim {
         out.pts_count = 1;
         out.date = msg.get("date").getAsInt();
         return out;
+    }
+
+    /** Replies within the same chat; quotes and replies to other chats are sent as plain replies or dropped. */
+    private static void addReplyTo(JsonObject body, TLRPC.InputReplyTo replyTo) {
+        if (replyTo instanceof TLRPC.TL_inputReplyToMessage && replyTo.reply_to_peer_id == null && replyTo.reply_to_msg_id > 0) {
+            body.addProperty("reply_to", replyTo.reply_to_msg_id);
+        }
+    }
+
+    private static TLObject getMessages(TLRPC.TL_messages_getMessages req) throws JamgramApi.ApiException {
+        if (req.id.isEmpty()) {
+            return new TLRPC.TL_messages_messages();
+        }
+        StringBuilder ids = new StringBuilder();
+        for (int i = 0; i < Math.min(req.id.size(), 100); i++) {
+            ids.append(i == 0 ? "" : ",").append(req.id.get(i));
+        }
+        return TlConverter.history(JamgramApi.get("/v1/messages/by-ids?ids=" + ids, true), selfId());
+    }
+
+    private static TLObject forwardMessages(TLRPC.TL_messages_forwardMessages req) throws JamgramApi.ApiException {
+        JsonArray ids = new JsonArray();
+        JsonArray randomIds = new JsonArray();
+        for (int i = 0; i < req.id.size(); i++) {
+            ids.add(req.id.get(i));
+            randomIds.add(req.random_id.get(i));
+        }
+        JsonObject body = new JsonObject();
+        if (searchablePeer(req.from_peer)) { // the client sends an empty peer: message ids are unique per user
+            body.add("from_peer", peerJson(req.from_peer));
+        }
+        body.add("to_peer", peerJson(req.to_peer));
+        body.add("ids", ids);
+        body.add("random_ids", randomIds);
+        body.addProperty("drop_author", req.drop_author);
+        JsonObject res = JamgramApi.post("/v1/messages/forward", body, true);
+        TLRPC.TL_updates out = new TLRPC.TL_updates();
+        out.date = (int) (System.currentTimeMillis() / 1000);
+        for (JsonElement e : res.getAsJsonArray("results")) {
+            JsonObject r = e.getAsJsonObject();
+            r.add("users", res.get("users"));
+            r.add("chats", res.get("chats"));
+            addSent(out, r, r.get("random_id").getAsLong());
+        }
+        return out;
+    }
+
+    private static TLRPC.TL_messages_affectedHistory affectedHistory(JsonObject res) {
+        TLRPC.TL_messages_affectedHistory out = new TLRPC.TL_messages_affectedHistory();
+        out.pts = res.get("pts").getAsInt();
+        out.pts_count = res.getAsJsonArray("events").size();
+        out.offset = 0; // the server removes everything in one go
+        return out;
+    }
+
+    private static TLObject deleteHistory(TLRPC.TL_messages_deleteHistory req) throws JamgramApi.ApiException {
+        JsonObject body = new JsonObject();
+        body.add("peer", peerJson(req.peer));
+        body.addProperty("max_id", Math.max(0, req.max_id));
+        body.addProperty("revoke", req.revoke);
+        return affectedHistory(JamgramApi.post("/v1/messages/delete-history", body, true));
+    }
+
+    /** The server's name for a Telegram search filter, or null when it has no such messages (voice, links, ...). */
+    private static String searchFilter(TLRPC.MessagesFilter f) {
+        if (f == null || f instanceof TLRPC.TL_inputMessagesFilterEmpty) {
+            return "";
+        } else if (f instanceof TLRPC.TL_inputMessagesFilterPhotos) {
+            return "photo";
+        } else if (f instanceof TLRPC.TL_inputMessagesFilterVideo) {
+            return "video";
+        } else if (f instanceof TLRPC.TL_inputMessagesFilterPhotoVideo) {
+            return "photo_video";
+        } else if (f instanceof TLRPC.TL_inputMessagesFilterDocument) {
+            return "document";
+        } else if (f instanceof TLRPC.TL_inputMessagesFilterPinned) {
+            return "pinned";
+        }
+        return null;
+    }
+
+    private static TLRPC.TL_messages_messagesSlice runSearch(JsonObject peer, String q, String filter, int offsetId, int limit) throws JamgramApi.ApiException {
+        StringBuilder path = new StringBuilder("/v1/messages/search?limit=").append(Math.max(1, Math.min(limit == 0 ? 50 : limit, 100)));
+        if (peer != null) {
+            path.append("&peer_type=").append(peer.get("type").getAsString()).append("&peer_id=").append(peer.get("id").getAsLong());
+        }
+        if (q != null && !q.trim().isEmpty()) {
+            path.append("&q=").append(android.net.Uri.encode(q.trim()));
+        }
+        if (!filter.isEmpty()) {
+            path.append("&filter=").append(filter);
+        }
+        if (offsetId > 0) {
+            path.append("&offset_id=").append(offsetId);
+        }
+        return TlConverter.searchResults(JamgramApi.get(path.toString(), true), selfId());
+    }
+
+    private static boolean searchablePeer(TLRPC.InputPeer peer) {
+        return peer instanceof TLRPC.TL_inputPeerUser || peer instanceof TLRPC.TL_inputPeerChat;
+    }
+
+    private static TLObject search(TLRPC.TL_messages_search req) throws JamgramApi.ApiException {
+        String filter = searchFilter(req.filter);
+        // Newer-than paging (add_offset < 0), searches by sender and unsupported peers or filters find nothing.
+        if (filter == null || req.add_offset < 0 || req.from_id != null || !searchablePeer(req.peer)) {
+            return new TLRPC.TL_messages_messages();
+        }
+        return runSearch(peerJson(req.peer), req.q, filter, req.offset_id, req.limit);
+    }
+
+    private static TLObject searchGlobal(TLRPC.TL_messages_searchGlobal req) throws JamgramApi.ApiException {
+        String filter = searchFilter(req.filter);
+        if (filter == null || req.q == null || req.q.trim().isEmpty() || req.broadcasts_only) {
+            return new TLRPC.TL_messages_messages();
+        }
+        TLRPC.TL_messages_messagesSlice out = runSearch(null, req.q, filter, req.offset_id, req.limit);
+        if (req.users_only || req.groups_only) {
+            for (int i = out.messages.size() - 1; i >= 0; i--) {
+                boolean group = out.messages.get(i).peer_id instanceof TLRPC.TL_peerChat;
+                if (group == req.users_only) {
+                    out.messages.remove(i);
+                }
+            }
+        }
+        if (!out.messages.isEmpty()) {
+            // The client pages global search by the last message's date and id.
+            out.next_rate = out.messages.get(out.messages.size() - 1).date;
+            out.flags |= 1;
+        }
+        return out;
+    }
+
+    private static TLObject searchCounters(TLRPC.TL_messages_getSearchCounters req) throws JamgramApi.ApiException {
+        Vector<TLRPC.TL_messages_searchCounter> out = new Vector<>(TLRPC.TL_messages_searchCounter::TLdeserialize);
+        boolean searchable = searchablePeer(req.peer);
+        for (TLRPC.MessagesFilter f : req.filters) {
+            TLRPC.TL_messages_searchCounter counter = new TLRPC.TL_messages_searchCounter();
+            counter.filter = f;
+            String filter = searchFilter(f);
+            if (searchable && filter != null) {
+                counter.count = runSearch(peerJson(req.peer), null, filter, 0, 1).count;
+            }
+            out.objects.add(counter);
+        }
+        return out;
+    }
+
+    private static TLObject updatePinnedMessage(TLRPC.TL_messages_updatePinnedMessage req) throws JamgramApi.ApiException {
+        JsonObject body = new JsonObject();
+        body.add("peer", peerJson(req.peer));
+        body.addProperty("id", req.id);
+        body.addProperty("unpin", req.unpin);
+        return TlConverter.eventsUpdates(JamgramApi.post("/v1/messages/pin", body, true), selfId());
+    }
+
+    private static TLObject unpinAllMessages(TLRPC.TL_messages_unpinAllMessages req) throws JamgramApi.ApiException {
+        JsonObject body = new JsonObject();
+        body.add("peer", peerJson(req.peer));
+        return affectedHistory(JamgramApi.post("/v1/messages/unpin-all", body, true));
     }
 
     private static TLObject readHistory(TLRPC.TL_messages_readHistory req) throws JamgramApi.ApiException {
@@ -820,7 +1004,7 @@ public class BackendShim {
     }
 
     /** Posts one media message and returns the server's response. */
-    private static JsonObject postMedia(TLRPC.InputPeer peer, long mediaId, String caption, long randomId) throws JamgramApi.ApiException {
+    private static JsonObject postMedia(TLRPC.InputPeer peer, long mediaId, String caption, long randomId, TLRPC.InputReplyTo replyTo) throws JamgramApi.ApiException {
         JsonObject media = new JsonObject();
         media.addProperty("photo_id", mediaId);
         JsonObject body = new JsonObject();
@@ -828,6 +1012,7 @@ public class BackendShim {
         body.addProperty("text", caption == null ? "" : caption);
         body.addProperty("random_id", randomId);
         body.add("media", media);
+        addReplyTo(body, replyTo);
         return JamgramApi.post("/v1/messages", body, true);
     }
 
@@ -856,7 +1041,7 @@ public class BackendShim {
 
     private static TLObject sendMedia(TLRPC.TL_messages_sendMedia req) throws JamgramApi.ApiException {
         long mediaId = mediaFor(req.media).get("id").getAsLong();
-        JsonObject res = postMedia(req.peer, mediaId, req.message, req.random_id);
+        JsonObject res = postMedia(req.peer, mediaId, req.message, req.random_id, req.reply_to);
         TLRPC.TL_updates out = new TLRPC.TL_updates();
         out.date = (int) (System.currentTimeMillis() / 1000);
         addSent(out, res, req.random_id);
@@ -869,7 +1054,7 @@ public class BackendShim {
         out.date = (int) (System.currentTimeMillis() / 1000);
         for (TLRPC.TL_inputSingleMedia item : req.multi_media) {
             long mediaId = mediaFor(item.media).get("id").getAsLong();
-            addSent(out, postMedia(req.peer, mediaId, item.message, item.random_id), item.random_id);
+            addSent(out, postMedia(req.peer, mediaId, item.message, item.random_id, req.reply_to), item.random_id);
         }
         return out;
     }
