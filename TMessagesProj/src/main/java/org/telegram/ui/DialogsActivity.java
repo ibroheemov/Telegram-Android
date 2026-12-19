@@ -13734,6 +13734,9 @@ public class DialogsActivity extends BaseFragment implements NotificationCenter.
             args.putLong("user_id", UserConfig.getInstance(currentAccount).getClientUserId());
             presentFragment(new ChatActivity(args));
         });
+        if (org.telegram.jamgram.JamgramSession.isAdmin()) {
+            io.add(R.drawable.msg_admins, getString(R.string.JamgramAdminTitle), () -> presentFragment(new org.telegram.jamgram.AdminActivity()));
+        }
         io.add(R.drawable.msg_edit, getString(R.string.JamgramMockNew), () -> presentFragment(org.telegram.jamgram.MockChatEditorActivity.of(0)));
         if (ApplicationLoader.applicationLoaderInstance != null) {
             ApplicationLoader.applicationLoaderInstance.addItemOptions(io);

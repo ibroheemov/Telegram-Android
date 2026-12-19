@@ -40,8 +40,8 @@ import org.telegram.ui.Components.OutlineTextContainerView;
 import java.util.ArrayList;
 
 /**
- * Login. It opens on the admin password (typed once; the session then renews itself). Email login stays one tap
- * away: enter email, enter the emailed code, and (for new accounts) enter a name.
+ * Login. It opens on username and password, for accounts the admin created (a temporary password has to be replaced
+ * right away). The admin signs in with the username "admin". Email login stays one tap away for existing accounts.
  */
 public class JamgramLoginActivity extends BaseFragment {
 
@@ -49,6 +49,7 @@ public class JamgramLoginActivity extends BaseFragment {
     private static final int STEP_CODE = 1;
     private static final int STEP_NAME = 2;
     private static final int STEP_PASSWORD = 3;
+    private static final int STEP_NEW_PASSWORD = 4;
     private static final long RESEND_DELAY_MS = 30_000;
 
     private interface ApiCall<T> {
@@ -65,6 +66,8 @@ public class JamgramLoginActivity extends BaseFragment {
     private boolean busy;
     private long resendAvailableAt;
     private boolean newAccount;
+    private String temporaryPassword = "";
+    private JsonObject pendingUser;
 
     private TextView titleView;
     private TextView subtitleView;
@@ -101,7 +104,7 @@ public class JamgramLoginActivity extends BaseFragment {
             }
             return false;
         }
-        return step != STEP_NAME;
+        return step != STEP_NAME && step != STEP_NEW_PASSWORD;
     }
 
     @Override
@@ -220,14 +223,19 @@ public class JamgramLoginActivity extends BaseFragment {
         field1.setImeOptions(EditorInfo.IME_ACTION_NEXT | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         field2.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
 
+        field2.setTransformationMethod(null);
         if (step == STEP_PASSWORD) {
             titleView.setText(LocaleController.getString(R.string.JamgramLoginPasswordTitle));
             subtitleView.setText(LocaleController.getString(R.string.JamgramLoginPasswordSubtitle));
-            outline1.setText(LocaleController.getString(R.string.JamgramLoginPasswordHint));
-            field1.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-            field1.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
-            field1.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+            outline1.setText(LocaleController.getString(R.string.JamgramLoginUsernameHint));
+            outline2.setText(LocaleController.getString(R.string.JamgramLoginPasswordHint));
+            outline2.setVisibility(View.VISIBLE);
+            field1.setTransformationMethod(null);
+            field1.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            field2.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            field2.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
             field1.setText("");
+            field2.setText("");
             primaryButton.setText(LocaleController.getString(R.string.JamgramLoginContinue));
         } else if (step == STEP_EMAIL) {
             field1.setTransformationMethod(null);
@@ -251,6 +259,18 @@ public class JamgramLoginActivity extends BaseFragment {
             changeEmailView.setVisibility(View.VISIBLE);
             resendAvailableAt = System.currentTimeMillis() + RESEND_DELAY_MS;
             resendTicker.run();
+        } else if (step == STEP_NEW_PASSWORD) {
+            titleView.setText(LocaleController.getString(R.string.JamgramLoginNewPasswordTitle));
+            subtitleView.setText(LocaleController.getString(R.string.JamgramLoginNewPasswordSubtitle));
+            outline1.setText(LocaleController.getString(R.string.JamgramLoginNewPasswordHint));
+            outline2.setText(LocaleController.getString(R.string.JamgramLoginRepeatPasswordHint));
+            outline2.setVisibility(View.VISIBLE);
+            for (EditTextBoldCursor field : new EditTextBoldCursor[]{field1, field2}) {
+                field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                field.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+                field.setText("");
+            }
+            primaryButton.setText(LocaleController.getString(R.string.JamgramLoginContinue));
         } else {
             field1.setTransformationMethod(null);
             titleView.setText(LocaleController.getString(R.string.JamgramLoginNameTitle));
@@ -306,6 +326,12 @@ public class JamgramLoginActivity extends BaseFragment {
                 return LocaleController.getString(R.string.JamgramLoginErrCode);
             case "invalid_password":
                 return LocaleController.getString(R.string.JamgramLoginErrPassword);
+            case "invalid_login":
+                return LocaleController.getString(R.string.JamgramLoginErrLogin);
+            case "account_disabled":
+                return LocaleController.getString(R.string.JamgramLoginErrDisabled);
+            case "weak_password":
+                return LocaleController.getString(R.string.JamgramLoginErrWeakPassword);
             case "admin_disabled":
                 return LocaleController.getString(R.string.JamgramLoginErrAdminOff);
             case "too_many_requests":
@@ -361,6 +387,8 @@ public class JamgramLoginActivity extends BaseFragment {
             requestCode(true);
         } else if (step == STEP_CODE) {
             verifyCode();
+        } else if (step == STEP_NEW_PASSWORD) {
+            changePassword();
         } else {
             saveName();
         }
@@ -387,21 +415,52 @@ public class JamgramLoginActivity extends BaseFragment {
     }
 
     private void signInWithPassword() {
-        String password = field1.getText().toString();
-        if (password.isEmpty()) {
-            showError(LocaleController.getString(R.string.JamgramLoginErrPassword));
+        String login = field1.getText().toString().trim();
+        String password = field2.getText().toString();
+        if (login.isEmpty() || password.isEmpty()) {
+            showError(LocaleController.getString(R.string.JamgramLoginErrLogin));
+            return;
+        }
+        boolean admin = login.equalsIgnoreCase("admin");
+        temporaryPassword = password;
+        JsonObject body = new JsonObject();
+        if (!admin) {
+            body.addProperty("login", login);
+        }
+        body.addProperty("password", password);
+        body.addProperty("device", "android");
+        async(() -> JamgramApi.post(admin ? "/v1/auth/admin-sign-in" : "/v1/auth/password-sign-in", body, false), this::onSignedIn);
+    }
+
+    private void changePassword() {
+        String next = field1.getText().toString();
+        if (next.length() < 8 || next.equals(temporaryPassword)) {
+            showError(LocaleController.getString(R.string.JamgramLoginErrWeakPassword));
+            return;
+        }
+        if (!next.equals(field2.getText().toString())) {
+            showError(LocaleController.getString(R.string.JamgramLoginErrPasswordMismatch));
             return;
         }
         JsonObject body = new JsonObject();
-        body.addProperty("password", password);
-        body.addProperty("device", "android");
-        async(() -> JamgramApi.post("/v1/auth/admin-sign-in", body, false), this::onSignedIn);
+        body.addProperty("current_password", temporaryPassword);
+        body.addProperty("new_password", next);
+        async(() -> JamgramApi.post("/v1/me/password", body, true), res -> {
+            temporaryPassword = "";
+            finishLogin(pendingUser, false);
+        });
     }
 
     private void onSignedIn(JsonObject res) {
         JsonObject user = res.getAsJsonObject("user");
         JamgramSession.save(res.get("access_token").getAsString(), res.get("refresh_token").getAsString(),
                 res.get("expires_in").getAsInt(), user.get("id").getAsLong());
+        JamgramSession.setAdmin(user.has("role") && "admin".equals(user.get("role").getAsString()));
+        if (user.has("must_change_password") && user.get("must_change_password").getAsBoolean()) {
+            pendingUser = user;
+            showStep(STEP_NEW_PASSWORD);
+            return;
+        }
         newAccount = res.get("is_new").getAsBoolean() || user.get("first_name").getAsString().isEmpty();
         if (newAccount) {
             showStep(STEP_NAME);

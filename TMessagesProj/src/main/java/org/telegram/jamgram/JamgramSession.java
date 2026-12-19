@@ -33,6 +33,15 @@ public final class JamgramSession {
                 .apply();
     }
 
+    /** Whether the signed-in account is the admin. Only decides what the app shows; the server checks every request. */
+    public static boolean isAdmin() {
+        return isLoggedIn() && prefs().getBoolean("admin", false);
+    }
+
+    public static synchronized void setAdmin(boolean admin) {
+        prefs().edit().putBoolean("admin", admin).apply();
+    }
+
     public static synchronized void clear() {
         prefs().edit().clear().apply();
     }

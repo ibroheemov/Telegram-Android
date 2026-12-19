@@ -1041,14 +1041,43 @@ public class BackendShim {
 
     private static TLObject getHistory(TLRPC.TL_messages_getHistory req) throws JamgramApi.ApiException {
         JsonObject peer = peerJson(req.peer);
-        // Loading messages newer than an id (add_offset < 0) is not supported yet.
-        if (req.add_offset < 0) {
-            return new TLRPC.TL_messages_messages();
-        }
         int limit = Math.max(1, Math.min(req.limit == 0 ? 50 : req.limit, 100));
-        String path = "/v1/messages?peer_type=" + peer.get("type").getAsString() + "&peer_id=" + peer.get("id").getAsLong()
-                + "&limit=" + limit + (req.offset_id > 0 ? "&offset_id=" + req.offset_id : "");
+        String path = "/v1/messages?peer_type=" + peer.get("type").getAsString() + "&peer_id=" + peer.get("id").getAsLong();
+        if (req.add_offset < 0) {
+            return TlConverter.history(historyAround(path, req.offset_id, req.add_offset, limit), selfId());
+        }
+        path += "&limit=" + limit + (req.offset_id > 0 ? "&offset_id=" + req.offset_id : "");
         return TlConverter.history(JamgramApi.get(path, true), selfId());
+    }
+
+    /**
+     * A page that reaches newer than offsetId, which the app asks for when it opens a chat at the first unread message.
+     * The server only pages towards older messages, so this reads from the newest one down and cuts the window out.
+     */
+    private static JsonObject historyAround(String path, int offsetId, int addOffset, int limit) throws JamgramApi.ApiException {
+        JsonObject res = JamgramApi.get(path + "&limit=100", true);
+        JsonArray all = res.getAsJsonArray("messages");
+        JsonArray page = all;
+        for (int i = 0; i < 20 && page.size() == 100 && all.get(all.size() - 1).getAsJsonObject().get("id").getAsInt() >= offsetId; i++) {
+            JsonObject older = JamgramApi.get(path + "&limit=100&offset_id=" + all.get(all.size() - 1).getAsJsonObject().get("id").getAsInt(), true);
+            page = older.getAsJsonArray("messages");
+            all.addAll(page);
+            for (String key : new String[]{"users", "chats"}) {
+                if (res.has(key) && older.has(key)) {
+                    res.getAsJsonArray(key).addAll(older.getAsJsonArray(key));
+                }
+            }
+        }
+        int newer = 0;
+        while (offsetId > 0 && newer < all.size() && all.get(newer).getAsJsonObject().get("id").getAsInt() >= offsetId) {
+            newer++;
+        }
+        JsonArray window = new JsonArray();
+        for (int i = Math.max(0, newer + addOffset); i < Math.min(all.size(), newer + addOffset + limit); i++) {
+            window.add(all.get(i));
+        }
+        res.add("messages", window);
+        return res;
     }
 
     private static TLObject sendMessage(TLRPC.TL_messages_sendMessage req) throws JamgramApi.ApiException {
